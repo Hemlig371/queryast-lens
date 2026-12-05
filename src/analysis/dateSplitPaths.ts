@@ -1,4 +1,4 @@
-/** Compatibility for Perspective 5.8.0 DuckDB virtual date pivot headers.
+/** Compatibility for Perspective 5.9.0 DuckDB virtual date pivot headers.
  * DuckDB emits ISO dates in column paths; Datagrid's date formatter expects epoch ms.
  * Keep column identities and export data unchanged; normalize only typed header values.
  */

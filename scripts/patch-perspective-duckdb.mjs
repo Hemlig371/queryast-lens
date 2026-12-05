@@ -3,11 +3,11 @@ import {createRequire} from 'node:module';
 
 const require = createRequire(import.meta.url);
 const normalization = 't=t.replace(/\\s+/g," ").trim();';
-const patched = '/* Lens: preserve SQL whitespace (Perspective 5.8.0). */';
+const patched = '/* Lens: preserve SQL whitespace (Perspective 5.9.0). */';
 
 /** One version-scoped SDK correction; SQL literals and identifiers must be exact. */
 export function preserveDuckDbSql(source, version) {
-  if (version !== '5.8.0') throw new Error('Revalidate the DuckDB SQL whitespace patch for Perspective ' + version);
+  if (version !== '5.9.0') throw new Error('Revalidate the DuckDB SQL whitespace patch for Perspective ' + version);
   const originals = source.split(normalization).length - 1;
   const markers = source.split(patched).length - 1;
   if (originals === 0 && markers === 1) return source;
