@@ -73,7 +73,7 @@ The result cap is 500,000 rows per query (Rust, WASM and ClickHouse); above that
 
 ### Data exploration
 
-`src/analysis/Explore.tsx` opens a separate Perspective 5.8.0 Viewer for a physical DuckDB table. The React component, SDK, plugins and WASM load on demand. The Virtual Server uses the existing connection: `transport.ts` sends native queries to `src-tauri/src/analysis.rs` and decodes Arrow IPC; Web/Android use DuckDB-WASM through `src/lib/duckdbWasm.ts`. Server-side Express/DuckDB and ClickHouse are not served by this path.
+`src/analysis/Explore.tsx` opens a separate Perspective 5.9.0 Viewer for a physical DuckDB table. The React component, SDK, plugins and WASM load on demand. The Virtual Server uses the existing connection: `transport.ts` sends native queries to `src-tauri/src/analysis.rs` and decodes Arrow IPC; Web/Android use DuckDB-WASM through `src/lib/duckdbWasm.ts`. Server-side Express/DuckDB and ClickHouse are not served by this path.
 
 * Datagrid requests data windows; the SQL editor's result limit does not apply. There is no separate analysis row/byte cap. Charts and exports may read large responses; paged export assembles the final file in memory.
 * Views and temporary tables share the connection. Returning to the editor retains the exploration; closing it, changing the source or reconnecting releases the Viewer, client, Virtual Server and local handlers. Shared modules/WASM remain cached. No new persistent exploration settings store is introduced.

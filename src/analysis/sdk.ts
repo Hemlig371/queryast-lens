@@ -1,4 +1,5 @@
 import {currentLocale} from '../utils/i18n';
+import {fetchViewerWasm} from './viewerWasm';
 let pending: Promise<typeof import('@perspective-dev/client')> | undefined;
 
 export function loadPerspective() {
@@ -15,7 +16,7 @@ export function loadPerspective() {
       import('@perspective-dev/viewer-datagrid'),
       import('@perspective-dev/viewer-charts'),
     ]);
-    await viewer.init({ viewer: () => fetch(wasm.default) });
+    await viewer.init({ viewer: () => fetchViewerWasm(wasm.default) });
     await perspective.getCompiledClientWasm();
     await customElements.whenDefined('perspective-viewer');
     return perspective;

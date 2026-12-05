@@ -9,7 +9,7 @@ import {withLensNumberLocale,withLensChartNumberLocale} from '../../scripts/patc
 import {localeForLang} from '../../src/utils/i18n';
 const require=createRequire(import.meta.url);
 const source=await readFile(require.resolve('@perspective-dev/viewer/column-format'),'utf8');
-const patched=withLensNumberLocale(source,'5.8.0');
+const patched=withLensNumberLocale(source,'5.9.0');
 const formatter=await import('data:text/javascript;base64,'+Buffer.from(patched).toString('base64'));
 
 test('real shared SDK formatter follows Lens RU/EN and preserves numeric formatting options',()=>{
@@ -25,19 +25,19 @@ test('real shared SDK formatter follows Lens RU/EN and preserves numeric formatt
 });
 
 test('pinned locale patch is idempotent and rejects unknown SDK versions/templates',()=>{
- assert.equal(withLensNumberLocale(patched,'5.8.0'),patched);
- assert.throws(()=>withLensNumberLocale(source,'5.9.0'),/Revalidate/);
- assert.throws(()=>withLensNumberLocale('unknown','5.8.0'),/Unsupported/);
+ assert.equal(withLensNumberLocale(patched,'5.9.0'),patched);
+ assert.throws(()=>withLensNumberLocale(source,'0.0.0'),/Revalidate/);
+ assert.throws(()=>withLensNumberLocale('unknown','5.9.0'),/Unsupported/);
  // Date formatting and parsing are deliberately outside this number-only patch.
  assert.equal((source.match(/new Intl.DateTimeFormat\(navigator.languages/g)||[]).length,(patched.match(/new Intl.DateTimeFormat\(navigator.languages/g)||[]).length);
 });
 
 test('actual chart worker Blob formats RU/EN in an isolated realm without main-thread imports',async()=>{
  const source=await readFile(require.resolve('@perspective-dev/viewer-charts'),'utf8');
- const patched=withLensChartNumberLocale(source,'5.8.0');
- assert.equal(withLensChartNumberLocale(patched,'5.8.0'),patched);
- assert.throws(()=>withLensChartNumberLocale(source,'5.9.0'),/Revalidate/);
- assert.throws(()=>withLensChartNumberLocale('unknown','5.8.0'),/Unsupported/);
+ const patched=withLensChartNumberLocale(source,'5.9.0');
+ assert.equal(withLensChartNumberLocale(patched,'5.9.0'),patched);
+ assert.throws(()=>withLensChartNumberLocale(source,'0.0.0'),/Revalidate/);
+ assert.throws(()=>withLensChartNumberLocale('unknown','5.9.0'),/Unsupported/);
  const ast=ts.createSourceFile('charts.js',patched,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
  let worker:string|undefined,blob:string|undefined;
  const visit=(node:ts.Node)=>{
@@ -66,7 +66,7 @@ test('actual chart worker Blob formats RU/EN in an isolated realm without main-t
 test('direct Vite startup repairs an unprepared SDK before serving runtime imports',async()=>{
  const target=require.resolve('@perspective-dev/viewer/column-format');
  const saved=await readFile(target,'utf8');
- const clean=saved.replace(/^\/\* Lens number locale \(Perspective 5\.8\.0; worker-safe\)\. \*\/let __lensNumberLocale;export function setLensNumberLocale\(locale\)\{__lensNumberLocale=locale;\}export function getLensNumberLocale\(\)\{return __lensNumberLocale;\}/,'').replace('new Intl.NumberFormat(__lensNumberLocale??navigator.languages,i)','new Intl.NumberFormat(navigator.languages,i)');
+ const clean=saved.replace(/^\/\* Lens number locale \(Perspective 5\.9\.0; worker-safe\)\. \*\/let __lensNumberLocale;export function setLensNumberLocale\(locale\)\{__lensNumberLocale=locale;\}export function getLensNumberLocale\(\)\{return __lensNumberLocale;\}/,'').replace('new Intl.NumberFormat(__lensNumberLocale??navigator.languages,i)','new Intl.NumberFormat(navigator.languages,i)');
  assert.ok(!clean.includes('export function setLensNumberLocale'));
  try {
   await writeFile(target,clean);

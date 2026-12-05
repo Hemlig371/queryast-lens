@@ -154,6 +154,21 @@ try{
   assert.equal(stable(actual.map(row=>({toJSON:()=>row}))),stable(expected),'Filter must preserve '+JSON.stringify(value));
   await check(view,'exact whitespace filter '+JSON.stringify(value));
  }
+ // The protocol flattens a singleton list before the handler receives it.
+ for (const [operator, values] of [['in', ["a'  b"]], ['not in', ["a'  b"]], ['in', ['a  b', 'a b']]]) {
+  const config={columns:['id'],filter:[['label  value',operator,values]],sort:[['id','asc']]};
+  const description=await handler.tableDescribe('memory.demo',config);
+  assert.deepEqual(description.view_schema,{id:'integer'});
+  const view=await table.view(config);
+  try {
+   const list=values.map(value=>"'"+value.replaceAll("'","''")+"'").join(',');
+   const expected=conn.query(`SELECT id FROM demo WHERE "label  value" ${operator} (${list}) ORDER BY id`).toArray().map(row=>row.id);
+   assert.deepEqual((await view.to_json()).map(row=>row.id),expected);
+   assert.equal((await view.get_config()).filter[0][1],operator);
+   const snapshot=await check(view,`${operator} with ${values.length} filter value(s)`);
+   assert.deepEqual(conn.query(snapshot.sql).toArray().map(row=>row.id),expected);
+  } finally { await view.delete(); }
+ }
  const literal=await table.view({columns:['literal'],expressions:{literal:"'a  b'"}});views.push(literal);
  assert.deepEqual((await literal.to_json({start_row:0,end_row:3})).map(row=>row.literal),['a  b','a  b','a  b']);
  await check(literal,'expression preserves repeated spaces');

@@ -11,7 +11,7 @@ const methods: [string, ExportMethod][] = [
 ];
 export const exportMethodForFilename = (name: string) => methods.find(([suffix]) => name.endsWith(suffix))?.[1];
 
-/** Keep the native 5.8.0 menu; route its choices through the public, rejecting
+/** Keep the native 5.9.0 menu; route its choices through the public, rejecting
  * export APIs instead of the menu's unchecked Rust unwrap() task.
  * Listen before the SDK's mousedown callback, without changing menu markup.
  */
