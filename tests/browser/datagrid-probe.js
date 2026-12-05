@@ -49,6 +49,24 @@ export async function runDatagridProbe({lens,patched}) {
      await new Promise(requestAnimationFrame);
      samples.push({ratio,cells:grid.querySelectorAll('tbody td').length});
     }
+    if(patched && lens){
+     grid.restoreColumnSizes({...initialSizes,[headerKey]:grid.clientWidth*3});
+     await grid.draw({invalid_viewport:true});
+     for(let frame=0;frame<6;frame++){await new Promise(requestAnimationFrame);await grid.flush();}
+     const visibleMetrics=()=>{
+      const bounds=grid.getBoundingClientRect();
+      return Array.from(grid.querySelectorAll('tbody td')).filter(cell=>{
+       const rect=cell.getBoundingClientRect();
+       return rect.left<bounds.right && rect.right>bounds.left;
+      }).map(cell=>grid.getMeta(cell)?.column_header?.at(-1));
+     };
+     if(!visibleMetrics().includes(metrics[0]))throw Error('Oversized group header hides the first metric');
+     for(let pass=0;pass<3;pass++){
+      grid.scrollLeft=grid.scrollWidth-grid.clientWidth;
+      await grid.draw({invalid_viewport:true});await new Promise(requestAnimationFrame);await grid.flush();
+     }
+     if(!visibleMetrics().includes(metrics.at(-1)))throw Error('Oversized group header hides the last metric after scrolling');
+    }
     return {lens,patched,naturalCells,initialWidth,manualWidth,samples,valuesUnchanged:expected===JSON.stringify(await view.to_json())};
    }finally{
     dispose();await viewer.delete();frame.remove();await client.terminate();client.free();server.free();handler.sqlBuilder.free();
