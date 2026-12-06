@@ -24,3 +24,20 @@ it('stores a reusable 256-bit bearer in the protected Vault and excludes it from
   await deleteVaultSecret(MCP_AUTH_KEY);
   expect(await getOrCreateMcpToken()).not.toBe(first);
 });
+
+it('preserves pre-existing user secrets across MCP token creation, lock and token regeneration', async () => {
+  await setupVaultPin('1234');
+  await addOrUpdateVaultSecret('existing_db', 'existing-value');
+  const first = await getOrCreateMcpToken();
+  expect(replaceSecretsInSql("SELECT '{{existing_db}}'")).toBe("SELECT 'existing-value'");
+  lockVault();
+  expect(await unlockVault('1234')).toBe(true);
+  expect(await getOrCreateMcpToken()).toBe(first);
+  await deleteVaultSecret(MCP_AUTH_KEY);
+  const second = await getOrCreateMcpToken();
+  expect(second).not.toBe(first);
+  lockVault();
+  expect(await unlockVault('1234')).toBe(true);
+  expect(getVaultSecrets()).toContainEqual({ name: 'existing_db', value: 'existing-value' });
+  expect(await getOrCreateMcpToken()).toBe(second);
+});

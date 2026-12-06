@@ -5,6 +5,32 @@ const token = process.env.LENS_MCP_TOKEN;
 assert.match(token ?? '', /^[0-9a-f]{64}$/i, 'Set LENS_MCP_TOKEN from the test profile Vault');
 const endpoint = 'http://127.0.0.1:48292/mcp';
 let requestId = 0;
+// Opt-in strict check: compares the complete captured result with the live Lens state.
+// This is intentionally a diagnostic against the actual App, not a mock of its update logic.
+const strictParity = process.argv.includes('--strict-parity');
+const parityErrors = [];
+
+async function checkParity(label, captured) {
+  if (!strictParity) return;
+  let current;
+  // React commits its state asynchronously. Allow a short, bounded settling period.
+  for (let attempt = 0; attempt < 20; attempt++) {
+    try {
+      current = await invoke('get_query_result');
+      assert.deepEqual(current.payload, captured.payload);
+      return;
+    } catch (error) {
+      if (error.code !== 'ERR_ASSERTION' && error.message !== 'BUSY') throw error;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+  }
+  try {
+    assert.ok(current, 'active result never became available');
+    assert.deepEqual(current.payload, captured.payload);
+  } catch (error) {
+    parityErrors.push(new Error(label + ': ' + error.message));
+  }
+}
 
 async function rpc(method, params) {
   const response = await fetch(endpoint, {
@@ -57,6 +83,12 @@ if (process.argv.includes('--clickhouse')) {
   assert.equal(reply.status, 'completed', JSON.stringify(reply));
   assert.equal(Number(reply.payload.duckDbResults[0].check_value), 42);
   assert.match(reply.payload.duckDbResults[0].engine_version, /^\d+\.\d+\./);
+  await checkParity('ClickHouse success', reply);
+  if (strictParity) {
+    const failed = await result(await execute('SELECT mcp_missing_column_for_regression'));
+    assert.equal(failed.status, 'failed');
+    await checkParity('ClickHouse error', failed);
+  }
   console.log('Native ClickHouse result confirmed.');
 } else {
   assert.equal((await result(await execute('CREATE OR REPLACE TEMP TABLE mcp_smoke AS SELECT 1 AS id;'))).status, 'completed');
@@ -90,10 +122,12 @@ if (process.argv.includes('--clickhouse')) {
   assert.equal(typed.payload.duckDbResults[0].missing, null);
   const current = await invoke('get_query_result');
   assert.deepEqual(current.payload.duckDbResults, typed.payload.duckDbResults);
+  await checkParity('DuckDB typed success', typed);
 
   const failed = await result(await execute('SELECT missing_col FROM mcp_smoke;'));
   assert.equal(failed.status, 'failed');
   assert.match(failed.payload.duckDbError, /missing_col/);
+  await checkParity('DuckDB error following typed result', failed);
   assert.deepEqual((await invoke('get_query_result', { query_id: first.query_id })).payload, typed.payload);
 
   const running = await execute('SELECT SUM(sin(i)) FROM range(1000000000) t(i);');
@@ -102,10 +136,16 @@ if (process.argv.includes('--clickhouse')) {
   await assert.rejects(invoke('execute_selection'), /BUSY/);
   const cancelled = await invoke('cancel_query', { query_id: running.query_id });
   assert.match(cancelled.status, /^(cancelling|cancelled)$/);
-  assert.equal((await result(running)).status, 'cancelled');
+  const stopped = await result(running);
+  assert.equal(stopped.status, 'cancelled');
+  await checkParity('DuckDB cancellation', stopped);
 
   const final = await result(await execute('SELECT 42 AS final_result;'));
   assert.equal(final.status, 'completed');
   assert.equal(final.payload.duckDbResults[0].final_result, 42);
+  await checkParity('DuckDB next successful query', final);
   console.log('Native DuckDB selection, schema, results, errors and cancellation confirmed.');
 }
+
+if (parityErrors.length) throw new AggregateError(parityErrors, 'MCP and Lens result payloads differ');
+if (strictParity) console.log('Complete native Lens/MCP payload parity confirmed.');
