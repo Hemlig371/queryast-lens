@@ -25,6 +25,15 @@ tokio-util = { version = "0.7", features = ["codec"] }
 trash = "5"
 tauri-plugin-single-instance = { git = "https://github.com/tauri-apps/plugins-workspace", branch = "v1" }
 
+[target.'cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))'.dependencies]
+rmcp = { version = "=0.8.5", features = ["transport-streamable-http-server"] }
+schemars = "1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+subtle = "2.6"
+tokio = { version = "1", features = ["net", "sync"] }
+
 [features]
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]

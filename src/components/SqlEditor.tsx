@@ -46,6 +46,7 @@ export { processEscapeSequences, findMatchingBrackets } from '../editor/editorOp
 export { matchHotkeyCombo } from '../editor/hotkeysMatch';
 
 export interface SqlEditorRef {
+  getDocumentId: () => string | null;
   getSelection: () => { start: number; end: number; text: string } | null;
   replaceSelection: (newText: string) => void;
   setSelectionRange: (start: number, end: number) => void;
@@ -878,6 +879,7 @@ export const SqlEditor = React.memo(function SqlEditor(props: SqlEditorProps) {
         viewRef.current?.focus();
         openSearchBoxRef.current(withReplace);
       },
+      getDocumentId: () => viewRef.current ? docIdRef.current : null,
       getSelection: () => {
         const view = viewRef.current;
         if (!view) return null;

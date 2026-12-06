@@ -30,6 +30,10 @@ export function linesSuffix(n: number, lang: string = currentLang): string {
 }
 
 export const EN_DICT: Record<string, string> = {
+  "Интеграция MCP": "MCP Integration",
+  "Включить локальный MCP-сервер": "Enable local MCP server",
+  "Настройте или разблокируйте хранилище ключей.": "Set up or unlock the Vault.",
+  "Ошибка локального MCP-сервера": "Local MCP server error",
   "Исследовать": "Explore",
   "Продолжить исследование": "Resume exploration",
   "Закрыть исследование": "Close exploration",
