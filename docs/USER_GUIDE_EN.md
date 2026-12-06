@@ -32,6 +32,7 @@ QueryAST Lens is a cross-platform SQL Workbench for local and cloud analytics (D
    * [Custom Keyboard Shortcuts (Hotkeys)](#custom-keyboard-shortcuts-hotkeys)
    * [Workspace Auto-Synchronization (Workspace Sync Path)](#workspace-auto-synchronization-workspace-sync-path)
    * [Narrow Screens & Android](#narrow-screens--android)
+   * [Local MCP Integration](MCP_EN.md)
 
 ---
 

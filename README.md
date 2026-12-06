@@ -17,6 +17,7 @@ Cross-platform SQL Query Workbench and analytical database client (DuckDB, Click
 
 📖 **Documentation:**
 * [User Guide](docs/USER_GUIDE_EN.md)
+* [Local MCP Integration](docs/MCP_EN.md)
 * [Development & Build Guide](docs/CONTRIBUTING.md)
 * [Tested DuckDB Extensions](docs/extension_list.md)
 * [License (MIT)](LICENSE)

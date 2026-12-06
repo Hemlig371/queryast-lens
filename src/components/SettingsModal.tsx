@@ -741,6 +741,7 @@ interface SettingsModalProps {
   uiVisibility: UiVisibilitySettings;
   onUpdateUiVisibility: (newSettings: UiVisibilitySettings) => void;
   onBeforeImport?: () => Promise<void>;
+  mcp?: { enabled: boolean; pending: boolean; set: (enabled: boolean) => Promise<void> };
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -753,8 +754,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onUpdateFormatterSettings,
   uiVisibility,
   onUpdateUiVisibility,
-  onBeforeImport
+  onBeforeImport,
+  mcp,
 }) => {
+  const [mcpError, setMcpError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'formatter' | 'ui' | 'hotkeys' | 'excel'>('ui');
   const [listeningActionId, setListeningActionId] = useState<string | null>(null);
   // Действие, с которым конфликтует только что введённое сочетание: { записываемое действие, занявшее его }
@@ -1563,6 +1566,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               <VaultSettingsSection theme={theme} />
+              {mcp && (
+                <section className="p-4 rounded-xl border border-slate-300 dark:border-slate-700 space-y-3">
+                  <h3 className="font-semibold">{t('Интеграция MCP')}</h3>
+                  <label className="flex items-center gap-2">
+                    <input type="checkbox" role="switch" checked={mcp.enabled} disabled={mcp.pending}
+                      onChange={async event => {
+                        setMcpError(null);
+                        try {
+                          await mcp.set(event.currentTarget.checked);
+                        } catch (error) {
+                          setMcpError(String(error) === 'Error: MCP_VAULT_LOCKED'
+                            ? t('Настройте или разблокируйте хранилище ключей.')
+                            : `${t('Ошибка локального MCP-сервера')} (${String(error)})`);
+                        }
+                      }} />
+                    {t('Включить локальный MCP-сервер')}
+                  </label>
+                  {mcpError && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{mcpError}</p>}
+                </section>
+              )}
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
               <div

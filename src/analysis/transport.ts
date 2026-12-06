@@ -4,13 +4,20 @@ import type { AsyncDuckDBConnection } from '@duckdb/duckdb-wasm';
 export type AnalysisMode = 'wasm' | 'native';
 export interface QueryTrace { sql: string; rows?: number; bytes?: number; error?: string }
 
+let nativeCalls = 0;
+export const isNativeAnalysisBusy = () => nativeCalls > 0;
+
 /** Supplies only the two connection methods used by the official DuckDBHandler. */
 export async function analysisConnection(mode: AnalysisMode, trace: (entry: QueryTrace) => void) {
   const wasm = mode === 'wasm' ? await getAnalysisWasmConnection() : null;
   const nativeIpc = async (sql: string) => {
-    const { invoke } = await import('@tauri-apps/api/tauri');
-    const bytes = new Uint8Array(await invoke<number[]>('analysis_query_arrow', { sql }));
-    return bytes;
+    nativeCalls++;
+    try {
+      const { invoke } = await import('@tauri-apps/api/tauri');
+      return new Uint8Array(await invoke<number[]>('analysis_query_arrow', { sql }));
+    } finally {
+      nativeCalls--;
+    }
   };
   const run = async (sql: string, ipcOnly: boolean) => {
     const entry: QueryTrace = { sql };

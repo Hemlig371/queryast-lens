@@ -89,6 +89,7 @@ import {
 
 import { DataStatsViewer } from './components/DataStatsViewer';
 import type { ExploreHandle, AnalysisSource } from './analysis/Explore';
+import { isNativeAnalysisBusy } from './analysis/transport';
 const Explore = lazy(() => import('./analysis/Explore'));
 
 import { parseSqlToAst, astToGraph, getLayoutedElements } from './utils/astToGraph';
@@ -125,6 +126,9 @@ import { ClickhouseModal } from './components/ClickhouseModal';
 import { ClickhouseConfig, parseClickhouseCopy, parseClickhouseResponse, RowLimitError, getClickhouseUrl, getClickhouseHeaders, isTauriEnvironment, isCapacitorEnvironment, executeClickhouseQueryTauri, executeClickhouseQueryCapacitor, executeClickhouseCopyToTauri, executeClickhouseCopyToCapacitor, executeClickhouseCopyFromTauri, cancelClickhouseQueryTauri } from './lib/clickhouse';
 import { getSchemaCache, saveSchemaCache } from './utils/schemaDbCache';
 import { replaceSecretsInSql } from './utils/vaultStorage';
+import { useMcpBridge, type McpCommand } from './mcp/useMcpBridge';
+import { createMcpQueries, type QueryObservation } from './mcp/queryState';
+import { editActiveSql, selectSqlForMcp } from './mcp/editor';
 import { exportToExcel } from './utils/excelExporter';
 import { getSavedExcelSettings, getSavedExcelPresets } from './utils/excelSettingsStorage';
 import { ExcelPreset } from './types/excelSettings';
@@ -191,10 +195,12 @@ export default function App() {
     chartType: 'list',
     listSubMode: 'categories',
   });
-  const [duckDbSchema, setDuckDbSchema] = useState<any[] | null>(null);
+  const [schemaSnapshot, setSchemaSnapshot] = useState<{ key: string; rows: any[] } | null>(null);
+  const duckDbSchema = schemaSnapshot?.rows ?? null;
   const [tableColumnsMap, setTableColumnsMap] = useState<Record<string, any[]>>({});
   const [loadingTableCols, setLoadingTableCols] = useState<Record<string, boolean>>({});
   const tableColumnsMapRef = useRef<Record<string, any[]>>({});
+  const schemaRequestsRef = useRef(0);
   const lastConnectedDbKeyRef = useRef<string | null>(null);
   useEffect(() => {
     tableColumnsMapRef.current = tableColumnsMap;
@@ -622,13 +628,20 @@ export default function App() {
       ? 'clickhouse'
       : 'duckdb';
 
+  const schemaDbKey = buildSchemaDbKey({
+    engine: schemaEngine, clickhouse: clickhouseConfig, duckDbPath: duckDbConnectedPath, isWasm: isWasmMode,
+  });
+  const schemaDbKeyRef = useRef(schemaDbKey);
+  useLayoutEffect(() => { schemaDbKeyRef.current = schemaDbKey; }, [schemaDbKey]);
+
   const toggleSchemaNode = (id: string) => {
     setExpandedSchemaNodes(prev => ({ ...prev, [id]: !prev[id] }));
   };
 
-  const fetchTableColumns = async (dbName: string, schemaName: string, tableName: string, tableType: string) => {
+  const fetchTableColumns = async (dbName: string, schemaName: string, tableName: string, tableType: string, signal?: AbortSignal) => {
     const tableKey = buildTableColumnsKey(schemaEngine, dbName, schemaName, tableName);
-    if (tableColumnsMapRef.current[tableKey] && tableColumnsMapRef.current[tableKey].length > 0) return;
+    if (tableColumnsMapRef.current[tableKey]?.length) return tableColumnsMapRef.current[tableKey];
+    schemaRequestsRef.current++;
 
     setLoadingTableCols(prev => ({ ...prev, [tableKey]: true }));
 
@@ -797,6 +810,7 @@ export default function App() {
         }
       }
 
+      if (signal && (signal.aborted || schemaDbKeyRef.current !== schemaDbKey)) return;
       if (columns && columns.length > 0) {
         setTableColumnsMap(prev => {
           const updated = { ...prev, [tableKey]: columns };
@@ -813,9 +827,11 @@ export default function App() {
           return updated;
         });
       }
+      return columns;
     } catch (e: any) {
       console.warn(`Failed to fetch columns for ${tableKey}:`, e);
     } finally {
+      schemaRequestsRef.current--;
       setLoadingTableCols(prev => ({ ...prev, [tableKey]: false }));
     }
   };
@@ -2018,8 +2034,9 @@ export default function App() {
     }
   };
 
-  const fetchDuckDbSchema = async (forceRefresh: boolean = false) => {
+  const fetchDuckDbSchema = async (forceRefresh: boolean = false, signal?: AbortSignal) => {
     if (!duckDbConnectedPath && !clickhouseConfig && !isWasmMode) return;
+    schemaRequestsRef.current++;
     setIsSchemaLoading(true);
 
     if (forceRefresh) {
@@ -2085,8 +2102,9 @@ export default function App() {
             }
           }
         }
+        if (signal && (signal.aborted || schemaDbKeyRef.current !== dbKey)) return;
         if (data && data.data && Array.isArray(data.data)) {
-          setDuckDbSchema(data.data);
+          setSchemaSnapshot({ key: dbKey, rows: data.data });
           saveSchemaCache({
             dbKey,
             timestamp: Date.now(),
@@ -2094,7 +2112,7 @@ export default function App() {
             tableColumnsMap: tableColumnsMapRef.current || {},
           });
         }
-        return;
+        return Array.isArray(data?.data) ? data.data : undefined;
       }
 
       let tables: any[] = [];
@@ -2223,8 +2241,9 @@ export default function App() {
         console.warn("Could not fetch DuckDB macros:", macroErr);
       }
 
+      if (signal && (signal.aborted || schemaDbKeyRef.current !== dbKey)) return;
       if (tables) {
-        setDuckDbSchema(tables);
+        setSchemaSnapshot({ key: dbKey, rows: tables });
         saveSchemaCache({
           dbKey,
           timestamp: Date.now(),
@@ -2232,7 +2251,9 @@ export default function App() {
           tableColumnsMap: tableColumnsMapRef.current || {},
         });
       }
+      return tables;
     } finally {
+      schemaRequestsRef.current--;
       setIsSchemaLoading(false);
     }
   };
@@ -2241,7 +2262,7 @@ export default function App() {
     let isMounted = true;
     const loadSchema = async () => {
       if (!duckDbConnectedPath && !clickhouseConfig && !isWasmMode) {
-        setDuckDbSchema(null);
+        setSchemaSnapshot(null);
         setTableColumnsMap({});
         lastConnectedDbKeyRef.current = null;
         return;
@@ -2262,7 +2283,7 @@ export default function App() {
         const cached = await getSchemaCache(dbKey);
         if (cached && cached.tables && cached.tables.length > 0 && !isInMemory) {
           if (isMounted) {
-            setDuckDbSchema(cached.tables);
+            setSchemaSnapshot({ key: dbKey, rows: cached.tables });
             if (cached.tableColumnsMap) {
               setTableColumnsMap(cached.tableColumnsMap);
             }
@@ -2321,15 +2342,20 @@ export default function App() {
   // Режим, в котором скрипт запущен на странице 1 (по вкладкам): страницы ≥ 2 не должны заново выполнять подготовительные операторы
   const executionModeByTabRef = useRef<Record<string, ExecutionMode | undefined>>({});
 
+  const mcpCancellationsRef = useRef(0);
   const cancelBackendQueries = () => {
+    const requests: Promise<unknown>[] = [];
     if (isTauriEnvironment() && activeEngine === 'clickhouse') {
-      cancelClickhouseQueryTauri().catch(console.error);
+      requests.push(cancelClickhouseQueryTauri().catch(console.error));
     }
 
     if (isTauriEnv) {
-      tauriInvoke('cancel_duckdb_query').catch(() => {
-        tauriInvoke('cancel_query').catch(() => {});
-      });
+      requests.push(tauriInvoke('cancel_duckdb_query').catch(() =>
+        tauriInvoke('cancel_query').catch(() => {})));
+    }
+    if (requests.length) {
+      mcpCancellationsRef.current++;
+      void Promise.all(requests).finally(() => { mcpCancellationsRef.current--; });
     }
   };
 
@@ -2473,7 +2499,7 @@ export default function App() {
     }
   };
 
-  const executeDuckDbQueryWithPagination = async (queryToExec: string, page: number = 1, pageSizeToUse?: number, isQuickAction?: boolean, executionMode?: 'sequential' | 'parallel', targetTabId?: string) => {
+  const executeDuckDbQueryWithPagination = async (queryToExec: string, page: number = 1, pageSizeToUse?: number, isQuickAction?: boolean, executionMode?: 'sequential' | 'parallel', targetTabId?: string, observation?: QueryObservation) => {
     const isPagingRun = isPagingRunRef.current; // запуск из кнопок листания: автоэкспорт Excel не повторяется
     isPagingRunRef.current = false;
     const originTabId = targetTabId || activeTabId;
@@ -2498,10 +2524,14 @@ export default function App() {
     setDuckDbPage(page);
 
     const run = runTrackerRef.current.begin(originTabId);
+    observation?.start(run);
     // устаревший (отменённый) запуск не меняет ни результат вкладки, ни флаг «выполняется»
     const updateRun = (u: Parameters<typeof updateEngineState>[3]) => {
       // тексты ошибок переводятся по точному совпадению (например, ошибка лимита строк из Rust/Express)
-      if (run.isActive()) updateEngineState(originTabId, queryToExec, page, typeof u.error === 'string' ? { ...u, error: t(u.error) } : u, { skipAutoExport: isPagingRun });
+      if (!run.isActive()) return;
+      const updates = typeof u.error === 'string' ? { ...u, error: t(u.error) } : u;
+      updateEngineState(originTabId, queryToExec, page, updates, { skipAutoExport: isPagingRun });
+      observation?.update(updates);
     };
     const finishRun = () => {
       const info = run.finish();
@@ -2679,7 +2709,7 @@ export default function App() {
     }
   };
 
-  const executeClickhouseQueryWithPagination = async (queryToExec: string, page: number = 1, pageSizeToUse?: number, isQuickAction?: boolean, executionMode?: 'sequential' | 'parallel', targetTabId?: string) => {
+  const executeClickhouseQueryWithPagination = async (queryToExec: string, page: number = 1, pageSizeToUse?: number, isQuickAction?: boolean, executionMode?: 'sequential' | 'parallel', targetTabId?: string, observation?: QueryObservation) => {
     const isPagingRun = isPagingRunRef.current;
     isPagingRunRef.current = false;
     const originTabId = targetTabId || activeTabId;
@@ -2703,10 +2733,14 @@ export default function App() {
     setDuckDbPage(page);
 
     const run = runTrackerRef.current.begin(originTabId);
+    observation?.start(run);
     // устаревший (отменённый) запуск не меняет ни результат вкладки, ни флаг «выполняется»
     const updateRun = (u: Parameters<typeof updateEngineState>[3]) => {
       // тексты ошибок переводятся по точному совпадению (например, ошибка лимита строк из Rust/Express)
-      if (run.isActive()) updateEngineState(originTabId, queryToExec, page, typeof u.error === 'string' ? { ...u, error: t(u.error) } : u, { skipAutoExport: isPagingRun });
+      if (!run.isActive()) return;
+      const updates = typeof u.error === 'string' ? { ...u, error: t(u.error) } : u;
+      updateEngineState(originTabId, queryToExec, page, updates, { skipAutoExport: isPagingRun });
+      observation?.update(updates);
     };
     const finishRun = () => {
       const info = run.finish();
@@ -2966,7 +3000,7 @@ export default function App() {
     }
   };
 
-  const handleExecuteCurrentEngineQuery = (queryToExec: string, page: number = 1, pageSizeToUse?: number, isQuickAction?: boolean, executionMode?: 'sequential' | 'parallel', targetTabId?: string) => {
+  const handleExecuteCurrentEngineQuery = (queryToExec: string, page: number = 1, pageSizeToUse?: number, isQuickAction?: boolean, executionMode?: 'sequential' | 'parallel', targetTabId?: string, observation?: QueryObservation) => {
     if (isAnyQueryRunning) return;
     
     const isTableActionRun = isTableActionRunRef.current; // действие над таблицей: версия истории не создаётся
@@ -2996,9 +3030,9 @@ export default function App() {
     let finalQuery = queryToExec;
 
     if (activeEngine === 'clickhouse' || (!duckDbConnectedPath && clickhouseConfig)) {
-      executeClickhouseQueryWithPagination(finalQuery, page, pageSizeToUse, isQuickAction, executionMode, targetTabId);
+      return executeClickhouseQueryWithPagination(finalQuery, page, pageSizeToUse, isQuickAction, executionMode, targetTabId, observation);
     } else {
-      executeDuckDbQueryWithPagination(finalQuery, page, pageSizeToUse, isQuickAction, executionMode, targetTabId);
+      return executeDuckDbQueryWithPagination(finalQuery, page, pageSizeToUse, isQuickAction, executionMode, targetTabId, observation);
     }
   };
 
@@ -3009,14 +3043,14 @@ export default function App() {
     handleExecuteCurrentEngineQuery(lastExecutedSql, newPage);
   };
 
-  const handleExecuteDuckDbQuery = async () => {
+  const handleExecuteDuckDbQuery = (observation?: QueryObservation) => {
     let queryToExecute = sqlRef.current;
     const editorSelection = sqlEditorRef.current?.getSelection();
     if (editorSelection && editorSelection.start !== editorSelection.end) {
       queryToExecute = editorSelection.text;
     }
 
-    if (!queryToExecute.trim()) return;
+    if (!queryToExecute.trim() || (observation && (!editorSelection || editorSelection.start === editorSelection.end))) return;
     setActiveSqlFilters([]);
     setActiveSqlSorts([]);
     setSelectedResultCell(null);
@@ -3024,7 +3058,7 @@ export default function App() {
     setColumnSearchTerm('');
     setValueSearchTerm('');
     setTabs(prev => prev.map(t => t.id === activeTabId ? { ...t, originalSql: undefined, tableBlock: undefined } : t));
-    handleExecuteCurrentEngineQuery(queryToExecute, 1);
+    return handleExecuteCurrentEngineQuery(queryToExecute, 1, undefined, undefined, undefined, undefined, observation);
   };
 
   const executeSpecificDuckDbQuery = async (queryToExec: string, isQuickAction?: boolean) => {
@@ -3297,6 +3331,107 @@ export default function App() {
       setTabs(prev => setTabSql(prev, activeTabId, newSql));
     }, 200);
   }, [activeTabId]);
+
+  const mcpQueries = useRef<ReturnType<typeof createMcpQueries> | null>(null);
+  const mcp = useMcpBridge(async (command: McpCommand, signal) => {
+    const queries = mcpQueries.current ??= createMcpQueries();
+    if (command.tool === 'wait_for_query') {
+      return queries.get(command.args.query_id).wait(command.args.timeout_ms ?? 10000, signal);
+    }
+    if (command.tool === 'get_query_result' && command.args.query_id != null) {
+      return queries.get(command.args.query_id).snapshot(true);
+    }
+
+    const tabId = activeTabIdRef.current;
+    const editor = sqlEditorRef.current;
+    const requireEditor = () => {
+      if (tabId === ACTION_MENU_TAB_ID || editor?.getDocumentId() !== tabId || !editor.getSelection() || analysisVisible) {
+        throw new Error('NO_ACTIVE_SQL_TAB');
+      }
+      return editor;
+    };
+    const usesClickHouse = activeEngine === 'clickhouse' || (!duckDbConnectedPath && !!clickhouseConfig);
+    const requireConnection = () => {
+      if (isWasmMode || (usesClickHouse ? !clickhouseConfig : !duckDbConnectedPath)) {
+        throw new Error('NO_NATIVE_CONNECTION');
+      }
+    };
+    const requireIdle = () => {
+      if (isAnyQueryRunning || runTrackerRef.current.outstandingCount() ||
+          schemaRequestsRef.current || isNativeAnalysisBusy() || analysisClosing || mcpCancellationsRef.current) {
+        throw new Error('BUSY');
+      }
+    };
+
+    switch (command.tool) {
+      case 'get_active_tab':
+        return {
+          title: tabs.find(tab => tab.id === tabId)?.title || activeTabTitleRef.current,
+          sql: sqlRef.current,
+          selection: requireEditor().getSelection(),
+        };
+      case 'edit_tab':
+        editActiveSql(requireEditor(), sqlRef.current, command.args);
+        return { edited: true };
+      case 'get_schema': {
+        requireConnection();
+        const ensureConnection = () => {
+          if (signal.aborted) throw new Error('MCP_STOPPED');
+          if (schemaDbKeyRef.current !== schemaDbKey) throw new Error('CONNECTION_CHANGED');
+        };
+        let rows = schemaSnapshot?.key === schemaDbKey && !schemaRequestsRef.current
+          ? duckDbSchema : null;
+        if (!rows) {
+          requireIdle();
+          rows = await fetchDuckDbSchema(true, signal) ?? null;
+        }
+        ensureConnection();
+        if (!rows) throw new Error('SCHEMA_UNAVAILABLE');
+        const table = command.args.table;
+        if (!table) return rows;
+        const { database_name, schema_name, table_name } = table;
+        const found = rows.find(row => row.database_name === database_name &&
+          row.schema_name === schema_name && row.table_name === table_name);
+        if (!found) throw new Error('TABLE_NOT_FOUND');
+        const key = buildTableColumnsKey(schemaEngine, database_name, schema_name, table_name);
+        const cached = tableColumnsMapRef.current[key];
+        if (cached?.length) return cached;
+        requireIdle();
+        const columns = await fetchTableColumns(database_name, schema_name, table_name, found.table_type, signal);
+        ensureConnection();
+        if (!columns) throw new Error('COLUMNS_UNAVAILABLE');
+        return columns;
+      }
+      case 'execute_selection': {
+        requireConnection();
+        requireIdle();
+        selectSqlForMcp(requireEditor(), sqlRef.current, command.args.range);
+        return queries.start(handleExecuteDuckDbQuery);
+      }
+      case 'get_query_result':
+        requireEditor();
+        if (loadedTabId !== tabId) throw new Error('BUSY');
+        return {
+          query_id: null,
+          status: isDuckDbRunning ? 'running' : duckDbError ? 'failed' : 'completed',
+          payload: { duckDbResults, resultColumns, resultColumnTypes, queryExecutionDuration,
+            duckDbError, duckDbPage },
+        };
+      case 'cancel_query': {
+        const query = queries.get(command.args.query_id);
+        if (query.run?.isActive()) {
+          if (runTrackerRef.current.activeCount() !== 1 || query.run.scope !== tabId) {
+            throw new Error('BUSY');
+          }
+          handleCancelDuckDbQuery();
+        }
+        return query.snapshot();
+      }
+    }
+  }, () => {
+    mcpQueries.current?.clear();
+    mcpQueries.current = null;
+  });
 
   const activeTabTitleRef = useRef<string>(t('Вкладка'));
   useEffect(() => {
@@ -8093,6 +8228,7 @@ export default function App() {
 
       <SettingsModal
         isOpen={showSettingsModal}
+        mcp={isTauriEnv && !isWasmMode ? mcp : undefined}
         onClose={() => setShowSettingsModal(false)}
         theme={theme}
         hotkeys={hotkeys}

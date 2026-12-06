@@ -268,6 +268,20 @@ export async function resetVault(): Promise<void> {
   }
 }
 
+export const MCP_AUTH_KEY = '__QUERYAST_LENS_MCP_AUTH_V1__';
+
+export async function getOrCreateMcpToken(): Promise<string> {
+  const secrets = getVaultSecrets();
+  if (!secrets) throw new Error('MCP_VAULT_LOCKED');
+  const existing = secrets.find(secret => secret.name === MCP_AUTH_KEY);
+  if (existing) return existing.value;
+  const token = Array.from(crypto.getRandomValues(new Uint8Array(32)),
+    byte => byte.toString(16).padStart(2, '0')).join('');
+  await addOrUpdateVaultSecret(MCP_AUTH_KEY, token);
+  if (!isVaultUnlocked()) throw new Error('MCP_VAULT_LOCKED');
+  return token;
+}
+
 /**
  * Get current secrets list (null if locked)
  */
@@ -290,6 +304,7 @@ export async function addOrUpdateVaultSecret(name: string, value: string): Promi
     throw new Error('Хранилище заблокировано. Введите ПИН-код.');
   }
 
+  const vault = memoryVault;
   const cleanName = name.trim();
   const cleanValue = value.trim();
 
@@ -297,18 +312,18 @@ export async function addOrUpdateVaultSecret(name: string, value: string): Promi
     throw new Error('Имя ключа не может быть пустым');
   }
 
-  const existingIndex = memoryVault.secrets.findIndex(s => s.name === cleanName);
+  const existingIndex = vault.secrets.findIndex(s => s.name === cleanName);
   let updatedSecrets: VaultSecret[];
 
   if (existingIndex >= 0) {
-    updatedSecrets = memoryVault.secrets.map((s, idx) =>
+    updatedSecrets = vault.secrets.map((s, idx) =>
       idx === existingIndex ? { name: cleanName, value: cleanValue } : s
     );
   } else {
-    updatedSecrets = [...memoryVault.secrets, { name: cleanName, value: cleanValue }];
+    updatedSecrets = [...vault.secrets, { name: cleanName, value: cleanValue }];
   }
 
-  const encrypted = await encryptData(updatedSecrets, memoryVault.pin);
+  const encrypted = await encryptData(updatedSecrets, vault.pin);
   await saveVaultRecord({
     id: RECORD_ID,
     salt: encrypted.salt,
@@ -317,7 +332,7 @@ export async function addOrUpdateVaultSecret(name: string, value: string): Promi
     isSet: true,
   });
 
-  memoryVault.secrets = updatedSecrets;
+  if (memoryVault === vault) vault.secrets = updatedSecrets;
   window.dispatchEvent(new CustomEvent('sql_vault_secrets_updated'));
 }
 
@@ -391,6 +406,7 @@ export function replaceSecretsInSql(sql: string): string {
 
   const secretMap = new Map<string, string>();
   for (const s of memoryVault.secrets) {
+    if (s.name === MCP_AUTH_KEY) continue;
     secretMap.set(s.name, s.value);
   }
 

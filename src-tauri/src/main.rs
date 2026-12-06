@@ -10,6 +10,7 @@ mod sqlscript;
 mod timefmt;
 mod valjson;
 mod analysis;
+mod mcp;
 
 use std::sync::Mutex;
 use std::sync::Arc;
@@ -640,7 +641,11 @@ fn main() {
         interrupt_handle: Arc::new(Mutex::new(None)),
     })
     .manage(ClickhouseState { cancel: chcancel::CancelRegistry::new() })
+    .manage(mcp::McpState::default())
     .invoke_handler(tauri::generate_handler![
+      mcp::mcp_start,
+      mcp::mcp_stop,
+      mcp::mcp_reply,
       connect_db,
       configure_db,
       disconnect_db,

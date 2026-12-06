@@ -26,10 +26,12 @@ export interface RunTracker {
   /** Отменяет активные запуски одной вкладки. */
   cancelScope(scope: string): number;
   activeCount(): number;
+  outstandingCount(): number;
 }
 
 export function createRunTracker(): RunTracker {
   let nextId = 1;
+  const outstanding = new Set<number>();
   const active = new Map<number, { scope: string; controller: AbortController }>();
 
   const cancelWhere = (pred: (scope: string) => boolean): number => {
@@ -48,12 +50,14 @@ export function createRunTracker(): RunTracker {
       const id = nextId++;
       const controller = new AbortController();
       active.set(id, { scope, controller });
+      outstanding.add(id);
       return {
         id,
         scope,
         signal: controller.signal,
         isActive: () => active.has(id),
         finish: () => {
+          outstanding.delete(id);
           const wasActive = active.delete(id);
           return { wasActive, remaining: active.size };
         },
@@ -62,6 +66,7 @@ export function createRunTracker(): RunTracker {
     cancelAll: () => cancelWhere(() => true),
     cancelScope: (scope) => cancelWhere((s) => s === scope),
     activeCount: () => active.size,
+    outstandingCount: () => outstanding.size,
   };
 }
 
