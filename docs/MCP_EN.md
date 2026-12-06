@@ -1,31 +1,38 @@
-# Local MCP in QueryAST Lens
+# Local MCP Integration
 
-Desktop Lens can let Jan work with the active SQL tab and its current native DuckDB or ClickHouse connection. MCP starts disabled every time Lens opens.
+QueryAST Lens provides a local MCP server for working with the active SQL tab. Desktop Lens supports native DuckDB and ClickHouse connections.
 
-## Connect Jan
+---
 
-1. In Lens, open **Settings → UI Elements** and set up or unlock the Vault.
-2. Turn on **MCP Integration → Enable local MCP server**. Use the Vault copy button for `__QUERYAST_LENS_MCP_AUTH_V1__`.
-3. In Jan, open **Settings → MCP Servers → Add MCP Server**. Enter the name `queryast-lens`, select **HTTP**, set the URL to `http://127.0.0.1:48292/mcp`, and add an `Authorization` header with the value `Bearer YOUR_TOKEN`. Replace `YOUR_TOKEN` with the copied value.
-4. For **Edit All Servers JSON**, add the entry to the existing `mcpServers` object.
+## Table of Contents
 
-```json
-{
-  "mcpServers": {
-    "queryast-lens": {
-      "type": "http",
-      "url": "http://127.0.0.1:48292/mcp",
-      "headers": {
-        "Authorization": "Bearer YOUR_TOKEN"
-      }
-    }
-  }
-}
-```
+1. [Connect an MCP Client](#1-connect-an-mcp-client)
+2. [Tools & Query Execution](#2-tools--query-execution)
+3. [Access & Limits](#3-access--limits)
+4. [Verify the Connection](#4-verify-the-connection)
 
-Jan Desktop 0.8.8 uses this configuration format. Run Jan and Lens on the same computer. Locking the Vault after startup leaves the existing HTTP connection authorized. Deleting the reserved key generates a new token the next time MCP starts. Update the header in Jan after rotation.
+---
 
-## Tools
+## 1. Connect an MCP Client
+
+1. In Lens, open **Settings → UI Elements** and set up or unlock the [Vault](USER_GUIDE_EN.md#5-secure-vault--secret-substitution).
+2. Under **MCP Integration**, turn on **Enable local MCP server**. Use the Vault copy button for `__QUERYAST_LENS_MCP_AUTH_V1__`.
+3. Add the server to a client or agent on the same computer. The client must support MCP Streamable HTTP and sending an Authorization header.
+
+| Setting | Value |
+| :--- | :--- |
+| Server name | `queryast-lens` |
+| Transport | **Streamable HTTP** (some clients label it **HTTP**) |
+| URL | `http://127.0.0.1:48292/mcp` |
+| Authorization header | `Bearer YOUR_TOKEN`, with the value copied from the Vault |
+
+Configuration file formats vary by client. After connecting, refresh the client's MCP tool list.
+
+MCP starts disabled every time Lens opens. Locking the Vault after startup leaves the existing token valid. If you delete the reserved key, Lens generates a new token the next time MCP starts. Update the client's Authorization header after rotation.
+
+---
+
+## 2. Tools & Query Execution
 
 | Tool | Action |
 | --- | --- |
@@ -41,14 +48,16 @@ Editor offsets are zero-based UTF-16 offsets with an exclusive end. Lens keeps t
 
 `BUSY` means Lens is executing, loading schema, computing statistics, running a native Perspective query or finishing cancellation. Switching MCP off closes the HTTP listener and pending MCP calls. SQL already running continues and publishes its normal result in Lens.
 
-## Access and limits
+---
+
+## 3. Access & Limits
 
 The server accepts HTTP only at `127.0.0.1:48292/mcp` and checks Bearer authorization, Host and Origin. Requests are limited to 1 MiB and serialized MCP tool replies to 8 MiB. Oversized messages return explicit errors. Lens controls SQL limits and pagination.
 
 A trusted agent can perform operations allowed by the active connection, including writes, normal SQL variable and secret substitution, and existing SQL side effects. Loopback limits HTTP access. The database connection determines SQL privileges. SQL substitution excludes the reserved MCP token. Other secret substitutions depend on the Vault's current state.
 
-[Jan Desktop documentation](https://docs.jan.ai/desktop/integrations/mcp-servers)
+---
 
-## Verify against native Lens
+## 4. Verify the Connection
 
 In a disposable test profile, connect a test database, open a SQL tab, enable MCP and provide the Vault token through the `LENS_MCP_TOKEN` environment variable. Run `node tests/mcp/native-smoke.mjs` for DuckDB or add `--clickhouse` for an active ClickHouse connection. The script runs SQL and edits the open test tab.
