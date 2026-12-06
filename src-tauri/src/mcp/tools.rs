@@ -105,6 +105,7 @@ pub enum Command {
 #[derive(Clone)]
 pub struct LensTools {
     dispatch: Dispatch,
+    token: Arc<str>,
     tool_router: ToolRouter<Self>,
 }
 
@@ -121,31 +122,31 @@ impl ServerHandler for LensTools {
 
 #[tool_router(router = tool_router)]
 impl LensTools {
-    pub fn new(dispatch: Dispatch) -> Self {
+    pub fn new(dispatch: Dispatch, token: Arc<str>) -> Self {
         Self {
             dispatch,
+            token,
             tool_router: Self::tool_router(),
         }
     }
 
     async fn run(&self, command: Command) -> Result<CallToolResult, ErrorData> {
-        Ok(match (self.dispatch)(command).await {
-            Ok(value) => {
-                let value = if value.is_object() {
-                    value
-                } else {
-                    serde_json::json!({ "payload": value })
-                };
-                let result = CallToolResult::structured(value);
-                if serde_json::to_vec(&result).map_or(true, |v| v.len() > MAX_RESPONSE) {
-                    return Ok(CallToolResult::error(vec![Content::text(
-                        "RESPONSE_TOO_LARGE",
-                    )]));
-                }
-                result
-            }
+        let result = match (self.dispatch)(command).await {
+            Ok(value) if value.is_object() => CallToolResult::structured(value),
+            Ok(value) => CallToolResult::structured(serde_json::json!({ "payload": value })),
             Err(error) => CallToolResult::error(vec![Content::text(error)]),
-        })
+        };
+        match serde_json::to_string(&result) {
+            Ok(body) if body.contains(self.token.as_ref()) => {
+                Ok(CallToolResult::error(vec![Content::text(
+                    "RESPONSE_CONTAINS_RESERVED_TOKEN",
+                )]))
+            }
+            Ok(body) if body.len() <= MAX_RESPONSE => Ok(result),
+            _ => Ok(CallToolResult::error(vec![Content::text(
+                "RESPONSE_TOO_LARGE",
+            )])),
+        }
     }
 
     #[tool(description = "Read the active SQL tab's title, unsaved SQL and selection.")]

@@ -48,3 +48,7 @@ The server accepts HTTP only at `127.0.0.1:48292/mcp` and checks Bearer authoriz
 A trusted agent can perform operations allowed by the active connection, including writes, normal SQL variable and secret substitution, and existing SQL side effects. Loopback limits HTTP access. The database connection determines SQL privileges. SQL substitution excludes the reserved MCP token. Other secret substitutions depend on the Vault's current state.
 
 [Jan Desktop documentation](https://docs.jan.ai/desktop/integrations/mcp-servers)
+
+## Verify against native Lens
+
+In a disposable test profile, connect a test database, open a SQL tab, enable MCP and provide the Vault token through the `LENS_MCP_TOKEN` environment variable. Run `node tests/mcp/native-smoke.mjs` for DuckDB or add `--clickhouse` for an active ClickHouse connection. The script runs SQL and edits the open test tab.

@@ -86,17 +86,17 @@ pub async fn serve(
     dispatch: Dispatch,
     stop: CancellationToken,
 ) {
+    let bearer: Arc<str> = format!("Bearer {token}").into();
+    let token: Arc<str> = token.into();
     // Stateless Streamable HTTP allows Jan to retain its endpoint and credentials across restarts.
     let service = Service::new(
-        move || Ok(LensTools::new(dispatch.clone())),
+        move || Ok(LensTools::new(dispatch.clone(), token.clone())),
         Arc::default(),
         StreamableHttpServerConfig {
             stateful_mode: false,
             sse_keep_alive: None,
         },
     );
-    let bearer: Arc<str> = format!("Bearer {token}").into();
-    drop(token);
     let mut connections = JoinSet::new();
     loop {
         tokio::select! {
@@ -181,6 +181,9 @@ mod tests {
                 if encoded["args"]["query_id"] == "error" {
                     return Err("QUERY_NOT_FOUND".into());
                 }
+                if encoded["args"]["query_id"] == "echo" {
+                    return Ok(json!({ "payload": TOKEN }));
+                }
                 if encoded["args"]["query_id"] == "large" {
                     return Ok(json!({ "payload": "x".repeat(super::super::tools::MAX_RESPONSE) }));
                 }
@@ -261,12 +264,14 @@ mod tests {
         for (id, message) in [
             ("error", "QUERY_NOT_FOUND"),
             ("large", "RESPONSE_TOO_LARGE"),
+            ("echo", "RESPONSE_CONTAINS_RESERVED_TOKEN"),
         ] {
             let reply = connect(rpc(
                 "tools/call",
                 json!({"name":"get_query_result","arguments":{"query_id":id}}),
             ))
             .await;
+            assert!(!reply.contains(TOKEN));
             assert_eq!(result(&reply)["isError"], true);
             assert_eq!(result(&reply)["content"][0]["text"], message);
         }
