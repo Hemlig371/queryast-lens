@@ -56,8 +56,6 @@ The server accepts HTTP only at `127.0.0.1:48292/mcp` and checks Bearer authoriz
 
 A trusted agent can perform operations allowed by the active connection, including writes, normal SQL variable and secret substitution, and existing SQL side effects. Loopback limits HTTP access. The database connection determines SQL privileges. SQL substitution excludes the reserved MCP token. Other secret substitutions depend on the Vault's current state.
 
-Grant access only to trusted MCP clients. Require approval for each `execute_selection` call in your client and review the `sql` argument, which contains the selected source text before variable and secret substitution. MCP is not a sandbox: SQL can read and write files (including through COPY and automatic Excel export), modify data and access external resources with Lens and connection permissions. Approval is enforced by the client, not the Lens server.
-
 ---
 
 ## 4. Verify the Connection
