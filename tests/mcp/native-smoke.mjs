@@ -60,7 +60,7 @@ async function invoke(name, args = {}) {
 async function execute(sql, from = 0) {
   await invoke('edit_tab', { operation: 'replace_all', text: sql });
   assert.equal((await invoke('get_active_tab')).sql, sql);
-  return invoke('execute_selection', { range: { from, to: sql.length } });
+  return invoke('execute_selection', { range: { from, to: sql.length }, sql: sql.slice(from) });
 }
 
 async function result(run) {
@@ -110,8 +110,10 @@ if (process.argv.includes('--clickhouse')) {
   assert.equal(columns.payload[0].column_name, 'id');
 
   await invoke('edit_tab', { operation: 'replace_all', text: 'SELECT 0;' });
-  await assert.rejects(invoke('execute_selection'), /EMPTY_SELECTION/);
-  await assert.rejects(invoke('execute_selection', { range: { from: 0, to: 10 } }), /INVALID_RANGE/);
+  await assert.rejects(invoke('execute_selection', { range: { from: 0, to: 9 } }));
+  await assert.rejects(invoke('execute_selection', { sql: 'SELECT 0;' }), /EMPTY_SELECTION/);
+  await assert.rejects(invoke('execute_selection', { range: { from: 0, to: 10 }, sql: 'SELECT 0;' }), /INVALID_RANGE/);
+  await assert.rejects(invoke('execute_selection', { range: { from: 0, to: 9 }, sql: 'SELECT 1;' }), /SQL_MISMATCH/);
 
   const sql = "SELECT nonexistent_before_selection;\nSELECT 9223372036854775807::BIGINT AS a, 3.14::DECIMAL(9,2) AS a, DATE '2024-01-02' AS day, NULL AS missing;";
   const first = await execute(sql, sql.indexOf('\n') + 1);
@@ -133,7 +135,7 @@ if (process.argv.includes('--clickhouse')) {
   const running = await execute('SELECT SUM(sin(i)) FROM range(1000000000) t(i);');
   assert.equal(running.status, 'running');
   assert.equal((await invoke('wait_for_query', { query_id: running.query_id, timeout_ms: 1 })).status, 'running');
-  await assert.rejects(invoke('execute_selection'), /BUSY/);
+  await assert.rejects(invoke('execute_selection', { sql: 'SELECT 1;' }), /BUSY/);
   const cancelled = await invoke('cancel_query', { query_id: running.query_id });
   assert.match(cancelled.status, /^(cancelling|cancelled)$/);
   const stopped = await result(running);

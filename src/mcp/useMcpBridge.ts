@@ -15,7 +15,7 @@ export type McpCommand =
   | { tool: 'get_active_tab' }
   | { tool: 'edit_tab'; args: Edit }
   | { tool: 'get_schema'; args: { table?: Table | null } }
-  | { tool: 'execute_selection'; args: { range?: Range | null } }
+  | { tool: 'execute_selection'; args: { range?: Range | null; sql: string } }
   | { tool: 'get_query_result'; args: { query_id?: string | null } }
   | { tool: 'wait_for_query'; args: { query_id: string; timeout_ms?: number | null } }
   | { tool: 'cancel_query'; args: { query_id: string } };

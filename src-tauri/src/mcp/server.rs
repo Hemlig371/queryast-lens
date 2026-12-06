@@ -234,6 +234,9 @@ mod tests {
         assert!(connect(initialized).await.starts_with("HTTP/1.1 202"));
         let listed = result(&connect(rpc("tools/list", json!({}))).await);
         let tools = listed["tools"].as_array().unwrap();
+        let execute = tools.iter().find(|tool| tool["name"] == "execute_selection").unwrap();
+        assert!(execute["inputSchema"]["required"].as_array().unwrap().contains(&json!("sql")));
+        assert!(!execute["inputSchema"]["required"].as_array().unwrap().contains(&json!("range")));
         let calls = [
             ("get_active_tab", json!({})),
             (
@@ -241,7 +244,7 @@ mod tests {
                 json!({"operation":"replace_range", "text":"a", "from":0, "to":1}),
             ),
             ("get_schema", json!({})),
-            ("execute_selection", json!({"range":{"from":0,"to":1}})),
+            ("execute_selection", json!({"range":{"from":0,"to":1},"sql":"a"})),
             ("get_query_result", json!({})),
             ("wait_for_query", json!({"query_id":"1"})),
             ("cancel_query", json!({"query_id":"1"})),

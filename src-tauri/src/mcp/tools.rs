@@ -66,6 +66,8 @@ pub struct Schema {
 pub struct Selection {
     /// Omit to use the current selection. An empty selection is an error.
     range: Option<Range>,
+    /// Exact selected SQL text, before variable or secret substitution.
+    sql: String,
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -184,7 +186,7 @@ impl LensTools {
     }
 
     #[tool(
-        description = "Run a non-empty SQL selection in Lens. Returns a query ID immediately. Uses the active connection's permissions and Lens query settings."
+        description = "Run a non-empty SQL selection in Lens. Required sql must exactly match the selected editor text before execution. Review the SQL before approving. Lens applies normal substitutions and query settings. Uses the active connection's permissions. Returns a query ID immediately."
     )]
     async fn execute_selection(
         &self,
@@ -219,5 +221,21 @@ impl LensTools {
         Parameters(args): Parameters<Query>,
     ) -> Result<CallToolResult, ErrorData> {
         self.run(Command::CancelQuery(args)).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Selection;
+    use serde_json::json;
+
+    #[test]
+    fn execution_requires_sql_but_range_remains_optional() {
+        assert!(serde_json::from_value::<Selection>(json!({})).is_err());
+        assert!(serde_json::from_value::<Selection>(json!({"range":{"from":0,"to":9}})).is_err());
+        assert!(serde_json::from_value::<Selection>(json!({"sql":null})).is_err());
+        let selection = serde_json::from_value::<Selection>(json!({"sql":"SELECT 1;"})).unwrap();
+        assert_eq!(selection.sql, "SELECT 1;");
+        assert!(selection.range.is_none());
     }
 }

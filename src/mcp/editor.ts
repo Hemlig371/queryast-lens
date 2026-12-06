@@ -25,12 +25,28 @@ export function editActiveSql(editor: SqlEditorRef, sql: string, edit: Edit) {
   }
 }
 
-export function selectSqlForMcp(editor: SqlEditorRef, sql: string, range?: Range | null) {
+export function selectSqlForMcp(
+  editor: SqlEditorRef,
+  sql: string,
+  expectedSql: string,
+  range?: Range | null,
+) {
+  if (typeof expectedSql !== 'string') throw new Error('SQL_REQUIRED');
+
   if (range) {
     const document = normalizeLines(sql);
     validateRange(document, range);
-    if (!document.slice(range.from, range.to).trim()) throw new Error('EMPTY_SELECTION');
+    const selectedSql = document.slice(range.from, range.to);
+    if (!selectedSql.trim()) throw new Error('EMPTY_SELECTION');
+    if (selectedSql !== expectedSql) throw new Error('SQL_MISMATCH');
     editor.setSelectionRange(range.from, range.to);
   }
-  if (!editor.getSelection()?.text.trim()) throw new Error('EMPTY_SELECTION');
+
+  // Check the actual CodeMirror selection, not just the App's SQL snapshot.
+  const selection = editor.getSelection();
+  if (!selection?.text.trim()) throw new Error('EMPTY_SELECTION');
+  if (range && (selection.start !== range.from || selection.end !== range.to)) {
+    throw new Error('INVALID_RANGE');
+  }
+  if (selection.text !== expectedSql) throw new Error('SQL_MISMATCH');
 }

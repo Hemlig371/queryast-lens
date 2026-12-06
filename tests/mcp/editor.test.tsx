@@ -31,13 +31,23 @@ it('edits the real CodeMirror document, supports undo and redo, and selects only
     const view = EditorView.findFromDOM(container.querySelector('.cm-editor') as HTMLElement)!;
     const editor = editorRef.current!;
     expect(editor.getDocumentId()).toBe('first');
-    expect(() => selectSqlForMcp(editor, sql)).toThrow('EMPTY_SELECTION');
-    expect(() => selectSqlForMcp(editor, sql, { from: 0, to: 999 })).toThrow('INVALID_RANGE');
-    act(() => selectSqlForMcp(editor, sql, { from: 10, to: 19 }));
+    expect(() => selectSqlForMcp(editor, sql, 'SELECT 1;')).toThrow('EMPTY_SELECTION');
+    expect(() => selectSqlForMcp(editor, sql, undefined as unknown as string)).toThrow('SQL_REQUIRED');
+    expect(() => selectSqlForMcp(editor, sql, 'SELECT 1;', { from: 0, to: 999 })).toThrow('INVALID_RANGE');
+    expect(() => selectSqlForMcp(editor, sql, 'SELECT 9;', { from: 10, to: 19 })).toThrow('SQL_MISMATCH');
+    expect(editor.getSelection()?.text).toBe('');
+    act(() => selectSqlForMcp(editor, sql, 'SELECT 2;', { from: 10, to: 19 }));
     expect(editor.getSelection()?.text).toBe('SELECT 2;');
+    expect(() => selectSqlForMcp(editor, sql, 'SELECT 2; ')).toThrow('SQL_MISMATCH');
+    expect(() => selectSqlForMcp(editor, sql, 'SELECT 2;')).not.toThrow();
+    // Even if the App snapshot matches, the actual editor must match as well.
+    act(() => {
+      expect(() => selectSqlForMcp(editor, 'SELECT 1;\nSELECT 9;', 'SELECT 9;', { from: 10, to: 19 })).toThrow('SQL_MISMATCH');
+    });
 
     act(() => editActiveSql(editor, sql, { operation: 'replace_selection', text: 'SELECT 3;' }));
     expect(sql).toBe('SELECT 1;\nSELECT 3;');
+    expect(() => selectSqlForMcp(editor, sql, 'SELECT 2;', { from: 10, to: 19 })).toThrow('SQL_MISMATCH');
     act(() => { expect(undo(view)).toBe(true); });
     expect(sql).toBe('SELECT 1;\nSELECT 2;');
     act(() => { expect(redo(view)).toBe(true); });
