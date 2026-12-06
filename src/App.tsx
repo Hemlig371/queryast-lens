@@ -638,7 +638,7 @@ export default function App() {
     setExpandedSchemaNodes(prev => ({ ...prev, [id]: !prev[id] }));
   };
 
-  const fetchTableColumns = async (dbName: string, schemaName: string, tableName: string, tableType: string) => {
+  const fetchTableColumns = async (dbName: string, schemaName: string, tableName: string, tableType: string, signal?: AbortSignal) => {
     const tableKey = buildTableColumnsKey(schemaEngine, dbName, schemaName, tableName);
     if (tableColumnsMapRef.current[tableKey]?.length) return tableColumnsMapRef.current[tableKey];
     schemaRequestsRef.current++;
@@ -810,7 +810,7 @@ export default function App() {
         }
       }
 
-      if (schemaDbKeyRef.current !== schemaDbKey) return;
+      if (signal && (signal.aborted || schemaDbKeyRef.current !== schemaDbKey)) return;
       if (columns && columns.length > 0) {
         setTableColumnsMap(prev => {
           const updated = { ...prev, [tableKey]: columns };
@@ -2034,7 +2034,7 @@ export default function App() {
     }
   };
 
-  const fetchDuckDbSchema = async (forceRefresh: boolean = false) => {
+  const fetchDuckDbSchema = async (forceRefresh: boolean = false, signal?: AbortSignal) => {
     if (!duckDbConnectedPath && !clickhouseConfig && !isWasmMode) return;
     schemaRequestsRef.current++;
     setIsSchemaLoading(true);
@@ -2102,7 +2102,7 @@ export default function App() {
             }
           }
         }
-        if (schemaDbKeyRef.current !== dbKey) return;
+        if (signal && (signal.aborted || schemaDbKeyRef.current !== dbKey)) return;
         if (data && data.data && Array.isArray(data.data)) {
           setSchemaSnapshot({ key: dbKey, rows: data.data });
           saveSchemaCache({
@@ -2241,7 +2241,7 @@ export default function App() {
         console.warn("Could not fetch DuckDB macros:", macroErr);
       }
 
-      if (schemaDbKeyRef.current !== dbKey) return;
+      if (signal && (signal.aborted || schemaDbKeyRef.current !== dbKey)) return;
       if (tables) {
         setSchemaSnapshot({ key: dbKey, rows: tables });
         saveSchemaCache({
@@ -2273,7 +2273,7 @@ export default function App() {
         const dbKey = buildSchemaDbKey({ engine: isCH && clickhouseConfig ? 'clickhouse' : 'duckdb', clickhouse: clickhouseConfig, duckDbPath: duckDbConnectedPath, isWasm: isWasmMode });
 
         // Если схема уже загружена в память для этой же БД, не делаем повторный запрос при разворачивании панели
-        if (dbKey === lastConnectedDbKeyRef.current && schemaSnapshot?.key === dbKey) {
+        if (dbKey === lastConnectedDbKeyRef.current && duckDbSchema !== null) {
           return;
         }
 
@@ -3383,7 +3383,7 @@ export default function App() {
           ? duckDbSchema : null;
         if (!rows) {
           requireIdle();
-          rows = await fetchDuckDbSchema(true) ?? null;
+          rows = await fetchDuckDbSchema(true, signal) ?? null;
         }
         ensureConnection();
         if (!rows) throw new Error('SCHEMA_UNAVAILABLE');
@@ -3397,7 +3397,7 @@ export default function App() {
         const cached = tableColumnsMapRef.current[key];
         if (cached?.length) return cached;
         requireIdle();
-        const columns = await fetchTableColumns(database_name, schema_name, table_name, found.table_type);
+        const columns = await fetchTableColumns(database_name, schema_name, table_name, found.table_type, signal);
         ensureConnection();
         if (!columns) throw new Error('COLUMNS_UNAVAILABLE');
         return columns;
