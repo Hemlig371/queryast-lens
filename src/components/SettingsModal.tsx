@@ -1567,23 +1567,50 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               <VaultSettingsSection theme={theme} />
               {mcp && (
-                <section className="p-4 rounded-xl border border-slate-300 dark:border-slate-700 space-y-3">
-                  <h3 className="font-semibold">{t('Интеграция MCP')}</h3>
-                  <label className="flex items-center gap-2">
-                    <input type="checkbox" role="switch" checked={mcp.enabled} disabled={mcp.pending}
+                <section className={`p-4 rounded-xl border space-y-3.5 ${
+                  theme === 'dark'
+                    ? 'bg-slate-800/50 border-slate-700'
+                    : 'bg-slate-50 border-slate-200'
+                }`}>
+
+                  <label className={`flex items-center gap-2 text-xs ${
+                    mcp.pending
+                      ? 'opacity-50 cursor-not-allowed'
+                      : 'cursor-pointer'
+                  }`}>
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      checked={mcp.enabled}
+                      disabled={mcp.pending}
+                      className="rounded border-slate-600 text-blue-600 focus:ring-blue-500 w-4 h-4 shrink-0"
                       onChange={async event => {
                         setMcpError(null);
                         try {
                           await mcp.set(event.currentTarget.checked);
                         } catch (error) {
-                          setMcpError(String(error) === 'Error: MCP_VAULT_LOCKED'
-                            ? t('Настройте или разблокируйте хранилище ключей.')
-                            : `${t('Ошибка локального MCP-сервера')} (${String(error)})`);
+                          setMcpError(
+                            String(error) === 'Error: MCP_VAULT_LOCKED'
+                              ? t('Настройте или разблокируйте хранилище ключей.')
+                              : `${t('Ошибка локального MCP-сервера')} (${String(error)})`
+                          );
                         }
-                      }} />
-                    {t('Включить локальный MCP-сервер')}
+                      }}
+                    />
+                    <span className={`font-semibold ${
+                      theme === 'dark' ? 'text-slate-200' : 'text-slate-900'
+                    }`}>
+                      {t('Включить локальный MCP-сервер')}
+                    </span>
                   </label>
-                  {mcpError && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{mcpError}</p>}
+
+                  {mcpError && (
+                    <p role="alert" className={`text-[11px] ${
+                      theme === 'dark' ? 'text-red-400' : 'text-red-600'
+                    }`}>
+                      {mcpError}
+                    </p>
+                  )}
                 </section>
               )}
 
