@@ -6,7 +6,7 @@ import {resolve} from 'node:path';
 import sharp from 'sharp';
 import {checkWideTableStress} from './analysis-wide.mjs';
 import {checkAnalysisInteractions} from './analysis-interactions.mjs';
-import {checkColumnSettings} from './analysis-column-settings.mjs';
+import {checkColumnSettings,checkExpressionCreation} from './analysis-column-settings.mjs';
 import {checkSqlDialog} from './analysis-sql.mjs';
 import {checkDatagridScroll} from './datagrid-scroll.mjs';
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE??'playwright');
@@ -35,6 +35,7 @@ try{
  reports.push(await checkAnalysisInteractions(page));
  reports.push(await checkWideTableStress(page,out));
  reports.push(await checkColumnSettings(page));
+ reports.push(await checkExpressionCreation(page));
  reports.push(await checkSqlDialog(page));
  await checkDatagridScroll(page,out);
  reports.push({feature:'datagrid-scroll',valuesUnchanged:true});
