@@ -28,11 +28,11 @@ test('blank New Column drafts validate inline without running SQL',async()=>{
  assert.equal(calls,1);
 });
 
-test('countif is offered only for boolean columns without changing SDK feature arrays',()=>{
- const aggregates={string:['count','countif'],integer:['sum','countif'],float:['avg','countif'],date:['countif'],datetime:['countif'],boolean:['count','countif']};
+test('invalid boolean and floating-point bit aggregates are hidden without mutating SDK features',()=>{
+ const aggregates={string:['count','countif'],integer:['sum','countif','bool_and','bit_or'],float:['avg','countif','bool_or','bit_or','bitstring_agg'],date:['countif'],datetime:['countif'],boolean:['count','countif','bool_or']};
  const handler={tableMakeView:async()=>{},getFeatures:()=>({aggregates})};
  installDefaultColumns(handler);
  const fixed=handler.getFeatures().aggregates;
- assert.deepEqual(fixed.string,['count']);assert.deepEqual(fixed.integer,['sum']);
- assert.deepEqual(fixed.boolean,['count','countif']);assert.deepEqual(aggregates.string,['count','countif']);
+ assert.deepEqual(fixed.string,['count']);assert.deepEqual(fixed.integer,['sum','bit_or']);assert.deepEqual(fixed.float,['avg']);
+ assert.deepEqual(fixed.boolean,['count','countif','bool_or']);assert.deepEqual(aggregates.string,['count','countif']);
 });

@@ -1,6 +1,8 @@
 import {pagedJsonBlob,sourceArrowIpc} from './exportPaged';
 import {bindHtmlReplay} from './htmlReplay';
 import {downloadFileWithFallback} from '../utils/exportUtils';
+import {DISTINCT_COUNT} from './distinctCount';
+import {currentLang} from '../utils/i18n';
 export async function csvExportBlob(view: any, pageRows = 50_000, selection: any = {}) {
   const rows = await view.num_rows();
   const chunks: string[] = [];
@@ -35,6 +37,14 @@ export async function exportNativeMenuChoice(viewer: any, method: string, filena
   const options=panel?{panel}:undefined;
   const match=/^(csv|json|ndjson|arrow)(?:-(lz4|zstd))?(?:-(all|selected))?$/.exec(method);
   if(method==='html') {
+    const config = await viewer.save(options);
+    if ((config.group_by?.length || config.group_rollup_mode === 'total')
+      && Object.values(config.aggregates ?? {}).includes(DISTINCT_COUNT)) {
+      // Stock HTML recomputes distinct count in Perspective, where NULL is a value.
+      throw Error(currentLang === 'en'
+        ? 'HTML uses a different NULL rule for distinct count. Export the current results as CSV, JSON, or Arrow.'
+        : 'В HTML действует другое правило подсчёта NULL для distinct count. Экспортируйте текущие результаты в CSV, JSON или Arrow.');
+    }
     // Keep the SDK HTML document; its download() hard-codes "untitled".
     const data=await viewer.export({method,...options});
     const html=data instanceof Blob?await data.text():data;

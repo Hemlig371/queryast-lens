@@ -115,6 +115,7 @@ mod tests {
             ((i%10000)/100.0)::DOUBLE AS revenue, (1+i%8)::INTEGER AS quantity, \
             ['a  b','a b','a'||chr(9)||'b','a'||chr(10)||'b','a''  b'][1+i%5] AS \"label  value\" \
             FROM range(12000) t(i)").unwrap();
+        conn.execute_batch(include_str!("../../tests/fixtures/analysis-distinct.sql")).unwrap();
         let path = std::path::Path::new(&folder);
         let cases: serde_json::Value = serde_json::from_slice(&std::fs::read(path.join("cases.json")).unwrap()).unwrap();
         for case in cases.as_array().unwrap() {
