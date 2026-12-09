@@ -53,9 +53,19 @@ export async function checkExpressionCreation(page) {
       await save.click();
       const name = `New Column ${index + 1}`;
       expressions[name] = expression;
-      await page.waitForFunction(async ({name, expression}) =>
-        (await document.querySelector('perspective-viewer').save()).expressions[name] === expression, {name, expression});
-      assert.deepEqual(await viewer.evaluate(async el => (await el.save()).expressions), expressions);
+      const saved = await viewer.evaluate(async (el, {name, expression}) => {
+        // Await each save before testing the result. waitForFunction can accept
+        // the promise itself as truthy before its resolved value is available.
+        const deadline = performance.now() + 5000;
+        let current;
+        do {
+          current = (await el.save()).expressions;
+          if (current[name] === expression) return current;
+          await new Promise(resolve => setTimeout(resolve, 50));
+        } while (performance.now() < deadline);
+        return current;
+      }, {name, expression});
+      assert.deepEqual(saved, expressions, `Expected ${name} to be saved and previous expressions to be preserved`);
     }
 
     const values = await viewer.evaluate(async (el, names) => {
