@@ -104,6 +104,15 @@ async function checkRange(config,referenceSql,label) {
  return view;
 }
 try{
+ const orFilter={columns:['id'],expressions:{either:'("quantity" = 1) OR ("revenue" > 0.25)'},
+  filter:[['either','==',true],['id','<',30]],sort:[['id','asc']]};
+ const orDescription=await handler.tableDescribe('memory.demo',orFilter);
+ assert.equal(orDescription.expression_schema.either,'boolean');
+ const orView=await table.view(orFilter);views.push(orView);
+ const expectedOr=conn.query('SELECT id FROM demo WHERE (quantity = 1 OR revenue > 0.25) AND id < 30 ORDER BY id').toArray();
+ assert.deepEqual((await orView.to_json()).map(row=>row.id),expectedOr.map(row=>row.id));
+ await check(orView,'OR expression with an additional filter and hidden computed column');
+
  // Repeated construction of one name must not alias a later dependency.
  const repeated=isolateReplaySql([
   'CREATE TEMP TABLE replay_a AS SELECT 1 AS value',

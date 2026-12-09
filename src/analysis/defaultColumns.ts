@@ -21,6 +21,28 @@ function withMembershipFilters<T extends {filter?: unknown[]}>(config: T): T {
   return filter?.some((term, index) => term !== config.filter?.[index]) ? {...config, filter} : config;
 }
 
+function normalizeFilterConfig(config: {
+  filter?: unknown[];
+  expressions?: Record<string, string>;
+}) {
+  const normalized = withMembershipFilters(config);
+  const expressions = normalized.expressions;
+  if (!expressions || !normalized.filter?.length) return normalized;
+
+  // The SQL builder substitutes computed columns directly into predicates.
+  // Keep the entire expression together before applying the filter operator.
+  const grouped = {...expressions};
+  let changed = false;
+  for (const term of normalized.filter) {
+    if (!Array.isArray(term) || typeof term[0] !== 'string' || !Object.hasOwn(expressions, term[0])) continue;
+    const expression = expressions[term[0]];
+    if (typeof expression !== 'string' || !expression.trim()) continue;
+    grouped[term[0]] = `(${expression}\n)`;
+    changed = true;
+  }
+  return changed ? {...normalized, expressions: grouped} : normalized;
+}
+
 /** Compatibility fixes scoped to the Lens handler, never to the shared DB or SDK sources. */
 export function installDefaultColumns(handler: any) {
   const original = handler.tableMakeView;
@@ -28,7 +50,7 @@ export function installDefaultColumns(handler: any) {
     // The stock HTML exporter requests table.view() with no columns.
     const implicit = !config.columns?.length && !config.group_by?.length && !config.split_by?.length;
     const columns = implicit ? Object.keys(await this.tableSchema(tableId)) : undefined;
-    return original.call(this, tableId, viewId, withMembershipFilters(columns ? {...config, columns} : config));
+    return original.call(this, tableId, viewId, normalizeFilterConfig(columns ? {...config, columns} : config));
   };
   if (handler.tableDescribe) {
     const describe = handler.tableDescribe;
@@ -38,7 +60,7 @@ export function installDefaultColumns(handler: any) {
       const blank = Object.entries(config.expressions ?? {}).filter(([,value]) => typeof value === 'string' && !value.trim());
       if (blank.length) return {expression_schema: {}, expression_errors: Object.fromEntries(blank.map(([name]) =>
         [name, {error_message: 'Enter an expression', line: 0, column: 0}]))};
-      return describe.call(this, tableId, withMembershipFilters(config));
+      return describe.call(this, tableId, normalizeFilterConfig(config));
     };
   }
   if (handler.getFeatures) {
