@@ -18,6 +18,7 @@ vi.mock('@perspective-dev/client/registry',()=>({client_runtime:()=>({glue:{
 }})}));
 vi.mock('../src/analysis/viewSql',()=>({ViewSqlCapture:class {record(){}instrument(h:unknown){return h;}async snapshot(){return {sql:'SELECT 1;'};}}}));
 vi.mock('../src/analysis/defaultColumns',()=>({installDefaultColumns:()=>{}}));
+vi.mock('../src/analysis/distinctCount',()=>({installDistinctCount:()=>{}}));
 vi.mock('../src/analysis/pivotMinMax',()=>({installPivotMinMax:()=>{}}));
 vi.mock('../src/analysis/uiPolish',()=>({installUiPolish:()=>()=>{sdk.events.push('ui.remove');if(sdk.removeError==='ui.remove')throw Error('remove failed');}}));
 vi.mock('../src/analysis/menuBounds',()=>({installMenuBounds:()=>()=>{sdk.events.push('menu.remove');if(sdk.removeError==='menu.remove')throw Error('remove failed');}}));

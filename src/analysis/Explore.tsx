@@ -1,4 +1,5 @@
 import {installDefaultColumns} from './defaultColumns';
+import {installDistinctCount} from './distinctCount';
 import {installPivotMinMax} from './pivotMinMax';
 import {formatReplaySql} from './formatReplaySql';
 import {installUiPolish} from './uiPolish';
@@ -89,6 +90,7 @@ const Explore = forwardRef<ExploreHandle, {
       const { client_runtime } = await import('@perspective-dev/client/registry');
       handler = new DuckDBHandler(conn);
       installDefaultColumns(handler);
+      installDistinctCount(handler);
       installPivotMinMax(handler, conn);
       const trackedHandler = capture.instrument(handler);
       // Viewer may own the client WASM runtime: use its initialized constructor.

@@ -37,3 +37,48 @@ export async function checkColumnSettings(page) {
   assert.equal(result.error,'','Opening column settings must not report an adapter error');
   return {feature:'split-column-settings',rangeMatches:true};
 }
+
+export async function checkExpressionCreation(page) {
+  const viewer = page.locator('perspective-viewer');
+  const original = await viewer.evaluate(el => el.save());
+  const expressions = {...original.expressions};
+  const save = viewer.locator('#psp-expression-editor-button-save');
+  const editor = viewer.locator('#editor-container [contenteditable], #editor-container textarea').first();
+  try {
+    await viewer.evaluate(el => el.toggleConfig(true));
+    for (const [index, expression] of ['"quantity" * 2', '"quantity" + 3'].entries()) {
+      await viewer.locator('#add-expression').click();
+      assert.equal(await save.isEnabled(), false, 'A blank expression cannot be saved');
+      await editor.fill(expression);
+      await save.click();
+      const name = `New Column ${index + 1}`;
+      expressions[name] = expression;
+      await page.waitForFunction(async ({name, expression}) =>
+        (await document.querySelector('perspective-viewer').save()).expressions[name] === expression, {name, expression});
+      assert.deepEqual(await viewer.evaluate(async el => (await el.save()).expressions), expressions);
+    }
+
+    const values = await viewer.evaluate(async (el, names) => {
+      await el.restore({columns:['quantity', ...names], group_by:[], split_by:[], sort:[], filter:[]});
+      await el.flush();
+      return (await el.getView()).to_json({start_row:0,end_row:3});
+    }, Object.keys(expressions));
+    assert.equal(values.length,3);
+    for (const row of values) {
+      assert.equal(row['New Column 1'], row.quantity * 2);
+      assert.equal(row['New Column 2'], row.quantity + 3);
+    }
+    await viewer.locator('#add-expression').click();
+    await editor.fill('"New Column 1" + 1');
+    await viewer.locator('#psp-expression-editor-meta .error')
+      .filter({hasText:/Referenced column.*New Column 1/i}).waitFor();
+    assert.equal(await save.isEnabled(), false, 'An unsupported alias reference cannot be saved');
+    return {feature:'expression-creation', columns:2, aliasError:true};
+  } finally {
+    await viewer.evaluate(async (el, config) => {
+      await el.reset(true);
+      await el.restore(config);
+      await el.flush();
+    }, original);
+  }
+}

@@ -2,6 +2,7 @@ import {wideTableSql,wideMetrics,wideRows} from './fixtures/analysis-wide.mjs';
 import {csvExportBlob} from '../src/analysis/exportData.ts';
 import {pagedJsonBlob,sourceArrowIpc} from '../src/analysis/exportPaged.ts';
 import {installDefaultColumns} from '../src/analysis/defaultColumns.ts';
+import {installDistinctCount} from '../src/analysis/distinctCount.ts';
 import {installPivotMinMax} from '../src/analysis/pivotMinMax.ts';
 import assert from 'node:assert/strict';
 import {readFile,writeFile,mkdir} from 'node:fs/promises';
@@ -31,11 +32,13 @@ conn.query(`CREATE TABLE demo AS SELECT i::INTEGER AS id,
  ((i%10000)/100.0)::DOUBLE AS revenue, (1+i%8)::INTEGER AS quantity,
  ['a  b','a b','a'||chr(9)||'b','a'||chr(10)||'b','a''  b'][1+i%5] AS "label  value"
  FROM range(12000) t(i)`);
+conn.query(await readFile(new URL('./fixtures/analysis-distinct.sql',import.meta.url),'utf8'));
 const capture=new ViewSqlCapture();
 const executedSql=[];
 const connection={query:async sql=>{try{const result=conn.query(sql);executedSql.push(sql);capture.record({sql});return result;}catch(e){capture.record({sql,error:String(e)});throw e;}},useUnsafe:async callback=>conn.useUnsafe((bindings,handle)=>callback({runQuery:(_h,sql)=>{const bytes=bindings.runQuery(handle,sql);capture.record({sql});return bytes;}},handle))};
 const handler=new DuckDBHandler(connection);
 installDefaultColumns(handler);
+installDistinctCount(handler);
 installPivotMinMax(handler,connection);
 const server=new (client_runtime().glue.VirtualServer)(capture.instrument(handler));
 let client;
@@ -101,6 +104,15 @@ async function checkRange(config,referenceSql,label) {
  return view;
 }
 try{
+ const orFilter={columns:['id'],expressions:{either:'("quantity" = 1) OR ("revenue" > 0.25)'},
+  filter:[['either','==',true],['id','<',30]],sort:[['id','asc']]};
+ const orDescription=await handler.tableDescribe('memory.demo',orFilter);
+ assert.equal(orDescription.expression_schema.either,'boolean');
+ const orView=await table.view(orFilter);views.push(orView);
+ const expectedOr=conn.query('SELECT id FROM demo WHERE (quantity = 1 OR revenue > 0.25) AND id < 30 ORDER BY id').toArray();
+ assert.deepEqual((await orView.to_json()).map(row=>row.id),expectedOr.map(row=>row.id));
+ await check(orView,'OR expression with an additional filter and hidden computed column');
+
  // Repeated construction of one name must not alias a later dependency.
  const repeated=isolateReplaySql([
   'CREATE TEMP TABLE replay_a AS SELECT 1 AS value',
@@ -144,6 +156,71 @@ try{
  const derivedSnapshot=await check(derivedView,'derived table');
  assert.doesNotMatch(derivedSnapshot.sql,/^\s*(?:DESCRIBE|DESC)\b/im);
 
+ const distinctTable=await client.open_table('memory.distinct_source');
+ try {
+  const base={columns:['v'],aggregates:{v:'distinct count'},filter:[['keep','==',true]]};
+  const reference=conn.query('SELECT g, COUNT(DISTINCT v) AS n FROM distinct_source WHERE keep GROUP BY ROLLUP(g) ORDER BY GROUPING(g) DESC, n DESC').toArray();
+  for (const [split_by,split_rollup_mode] of [[[],'flat'],[['s'],'flat'],[['s'],'rollup']]) {
+   const view=await distinctTable.view({...base,group_by:['g'],split_by,split_rollup_mode,sort:[['v','desc']]});
+   try {
+    const rows=await view.to_json();
+    assert.deepEqual(rows.map(row=>row.__ROW_PATH__[0]??null),reference.map(row=>row.g));
+    const snapshot=await check(view,`exact distinct count with ${split_by.length ? split_rollup_mode+' split' : 'row groups'}`);
+    assert.match(snapshot.sql,/COUNT\(DISTINCT/i);
+    for(const [index,row] of rows.entries()) {
+     if(!split_by.length) assert.equal(Number(row.v),Number(reference[index].n));
+     else {
+      const where=row.__ROW_PATH__.length ? ` AND g='${row.__ROW_PATH__[0]}'` : '';
+      const expected=conn.query('SELECT s, COUNT(DISTINCT v) AS n FROM distinct_source WHERE keep'+where+' GROUP BY s').toArray();
+      for(const entry of expected) assert.equal(row[`${entry.s}|v`],Number(entry.n));
+      if (split_rollup_mode === 'rollup') assert.equal(row.v,Number(reference[index].n));
+     }
+    }
+    if (!split_by.length) {
+     const csv=await (await csvExportBlob(view,2)).text();
+     const values=csv.trim().split('\n').slice(1).map(line=>Number(line.split(',').at(-1).replaceAll('"','')));
+     assert.deepEqual(values,reference.map(row=>Number(row.n)));
+     const json=JSON.parse(await (await pagedJsonBlob(view,false,2)).text());
+     assert.deepEqual(json,{__ROW_PATH__:rows.map(row=>row.__ROW_PATH__),v:values});
+     const arrow=tableFromIPC(await sourceArrowIpc(view,2));
+     assert.deepEqual(arrow.toArray().map(row=>Number(row.v)),values);
+    }
+   } finally { await view.delete(); }
+  }
+  for(const split_by of [[],['s']]) {
+   const view=await distinctTable.view({...base,group_rollup_mode:'total',split_by});
+   try {
+    const [row]=await view.to_json();
+    const sql='SELECT COUNT(DISTINCT v) AS n FROM distinct_source WHERE keep';
+    if (!split_by.length) assert.equal(Number(row.v),Number(conn.query(sql).toArray()[0].n));
+    else for(const {s,n} of conn.query('SELECT s, COUNT(DISTINCT v) AS n FROM distinct_source WHERE keep GROUP BY s').toArray()) {
+     assert.equal(Number(row[`${s}|v`]),Number(n));
+    }
+    await check(view,'exact distinct count totals');
+   } finally { await view.delete(); }
+  }
+  for (const [operator, values, term] of [
+   ['in',[1],'1'], ['not in',[1],'1'], ['in',[1,null],'1,NULL'], ['not in',[1,null],'1,NULL'],
+   ['in',[],'SELECT NULL WHERE FALSE'], ['not in',[],'SELECT NULL WHERE FALSE'],
+  ]) {
+   const view=await distinctTable.view({columns:['g','s','v'],filter:[['v',operator,values]],sort:[['g','asc'],['s','asc'],['v','asc']]});
+   try {
+    const expected=conn.query(`SELECT g,s,v FROM distinct_source WHERE v ${operator} (${term}) ORDER BY g,s,v`).toArray();
+    assert.equal(stable((await view.to_json()).map(row=>({toJSON:()=>row}))),stable(expected));
+   } finally { await view.delete(); }
+  }
+
+  const windowView=await distinctTable.view({...base,columns:['running'],aggregates:{running:'distinct count'},group_by:['g'],
+   windows:{running:{column:'v',aggregate:'sum',order_by:['v','asc'],partition_by:['g'],cumulative:true}}});
+  try {
+   const expected=conn.query(`SELECT g, COUNT(DISTINCT running) AS n
+     FROM (SELECT g, keep, SUM(v) OVER (PARTITION BY g ORDER BY v NULLS FIRST ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS running FROM distinct_source)
+     WHERE keep GROUP BY ROLLUP(g)`).toArray();
+   const counts=new Map(expected.map(row=>[row.g,Number(row.n)]));
+   for (const row of await windowView.to_json()) assert.equal(Number(row.running),counts.get(row.__ROW_PATH__[0]??null));
+  } finally { await windowView.delete(); }
+ } finally { distinctTable.free(); }
+
  const expressionView=await table.view({expressions:{double_quantity:'"quantity" * 2'},columns:['double_quantity'],group_by:['region'],aggregates:{double_quantity:'sum'}});views.push(expressionView);
  await check(expressionView,'computed column');
  for (const value of ['a  b','a b','a\tb','a\nb',"a'  b"]) {
@@ -155,14 +232,14 @@ try{
   await check(view,'exact whitespace filter '+JSON.stringify(value));
  }
  // The protocol flattens a singleton list before the handler receives it.
- for (const [operator, values] of [['in', ["a'  b"]], ['not in', ["a'  b"]], ['in', ['a  b', 'a b']]]) {
+ for (const [operator, values] of [['in', ["a'  b"]], ['not in', ["a'  b"]], ['in', ['a  b', 'a b']], ['in', []], ['not in', []]]) {
   const config={columns:['id'],filter:[['label  value',operator,values]],sort:[['id','asc']]};
   const description=await handler.tableDescribe('memory.demo',config);
   assert.deepEqual(description.view_schema,{id:'integer'});
   const view=await table.view(config);
   try {
    const list=values.map(value=>"'"+value.replaceAll("'","''")+"'").join(',');
-   const expected=conn.query(`SELECT id FROM demo WHERE "label  value" ${operator} (${list}) ORDER BY id`).toArray().map(row=>row.id);
+   const expected=conn.query(`SELECT id FROM demo WHERE "label  value" ${operator} (${list || "SELECT NULL WHERE FALSE"}) ORDER BY id`).toArray().map(row=>row.id);
    assert.deepEqual((await view.to_json()).map(row=>row.id),expected);
    assert.equal((await view.get_config()).filter[0][1],operator);
    const snapshot=await check(view,`${operator} with ${values.length} filter value(s)`);
