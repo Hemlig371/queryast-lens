@@ -4775,6 +4775,8 @@ export default function App() {
                     extractedTableName={extractedTableName}
                     isQuickActionsEnabled={(uiVisibility.showDuckDbConfig || uiVisibility.showClickhouseConfig) && !!duckDbResults && duckDbResults.length > 0 && !isAnyQueryRunning}
                     schemaTables={duckDbSchema || undefined}
+                    schemaEngine={schemaEngine}
+                    tableColumnsMap={currentSchema?.tableColumnsMap}
                     onExecute={(uiVisibility.showDuckDbConfig || uiVisibility.showClickhouseConfig) ? onEditorMenuExecute : undefined}
                     executeState={isDuckDbRunning ? 'running' : ((!duckDbConnectedPath && !clickhouseConfig) || isAnyQueryRunning) ? 'disabled' : 'ready'}
                     onVisualize={onEditorMenuVisualize}
@@ -5966,6 +5968,8 @@ export default function App() {
                         isQuickActionsEnabled={(uiVisibility.showDuckDbConfig || uiVisibility.showClickhouseConfig) && !!duckDbResults && duckDbResults.length > 0 && !isAnyQueryRunning}
                         isFullScreen={true}
                         schemaTables={duckDbSchema || undefined}
+                        schemaEngine={schemaEngine}
+                        tableColumnsMap={currentSchema?.tableColumnsMap}
                         onExecute={(uiVisibility.showDuckDbConfig || uiVisibility.showClickhouseConfig) ? onEditorMenuExecute : undefined}
                         executeState={isDuckDbRunning ? 'running' : ((!duckDbConnectedPath && !clickhouseConfig) || isAnyQueryRunning) ? 'disabled' : 'ready'}
                         onVisualize={() => { onEditorMenuVisualize(); setIsMaximizedSql(false); }}

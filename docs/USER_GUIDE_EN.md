@@ -104,7 +104,7 @@ Before execution, the editor automatically performs safe variable substitution. 
 ### Keyboard Shortcuts & Advanced Editor Actions
 * `Ctrl + Enter` (or `Cmd + Enter`) — In graph mode (the editor is not maximized) only builds the AST graph and does not execute the query; in the maximized editor it executes the query (if the DuckDB or ClickHouse panel is enabled). A selected fragment is executed instead of the whole text.
 * `Ctrl + Shift + C` — Copy the SQL text to the clipboard.
-* `Ctrl + Space` — Manually trigger autocomplete dropdown (tables, schema columns, keywords).
+* `Ctrl + Space` — Manually trigger autocomplete dropdown (tables, schema columns, keywords). Expand a table or view in the tree to cache its columns, then type `orders.` or `orders.pr`. Qualify ambiguous names with a schema or database.
 * `Ctrl + F` / `Ctrl + H` — Open in-editor search / search & replace panel.
 * `Ctrl + Shift + F` — Format SQL code (respecting keyword casing and expression wrapping rules).
 * `Ctrl + Alt + M` — Compact SQL into a single line (with auto-conversion of single-line comments to block comments).
