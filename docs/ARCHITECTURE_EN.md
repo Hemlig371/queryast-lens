@@ -10,7 +10,7 @@ The same React interface runs in three shells:
 | :--- | :--- | :--- | :--- |
 | **Desktop** (Tauri 1, Rust) | `npm run tauri dev` / `npm run tauri build` | Native DuckDB 2.0.1 in Rust (`src-tauri/src/main.rs`) with access to files on disk; DuckDB-WASM is also available | Rust HTTP client (`reqwest`) |
 | **Android** (Capacitor 6) | `npx cap …` (the `android/` folder is created by CI) | DuckDB-WASM in the WebView | `CapacitorHttp` (bypasses CORS); `COPY FROM` is unavailable. Narrow layout, system Back button (`@capacitor/app`) |
-| **Web, development mode** | `npm run dev` (`server.ts`, Express + Vite) | The `duckdb` package on the server (`/api/duckdb/*`) or DuckDB-WASM | Server proxy (`/api/clickhouse/*`) |
+| **Web, development mode** | `npm run dev` (`server.ts`, Express + Vite) | The `@duckdb/node-api@2.0.1-r.1` package on the server (`/api/duckdb/*`) or DuckDB-WASM | Server proxy (`/api/clickhouse/*`) |
 
 Lens loads the single-threaded `base` bundle and worker locally. If initialization fails or takes longer than 10 seconds, Lens retries with the same bundle version from jsDelivr. The `@duckdb/duckdb-wasm@1.33.1-dev129.0` package contains DuckDB 2.0.1. Use `SELECT version()` to verify the engine version.
 

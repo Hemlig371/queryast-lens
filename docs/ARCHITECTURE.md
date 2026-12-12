@@ -10,7 +10,7 @@
 | :--- | :--- | :--- | :--- |
 | **Десктоп** (Tauri 1, Rust) | `npm run tauri dev` / `npm run tauri build` | Нативный DuckDB 2.0.1 в Rust (`src-tauri/src/main.rs`), доступ к файлам на диске; также доступен DuckDB-WASM | HTTP-клиент на Rust (`reqwest`) |
 | **Android** (Capacitor 6) | `npx cap …` (папку `android/` создаёт CI) | DuckDB-WASM в WebView | `CapacitorHttp` (обходит CORS); `COPY FROM` недоступен. Узкая раскладка, системная кнопка «Назад» (`@capacitor/app`) |
-| **Веб, режим разработки** | `npm run dev` (`server.ts`, Express + Vite) | Пакет `duckdb` на сервере (`/api/duckdb/*`) или DuckDB-WASM | Прокси сервера (`/api/clickhouse/*`) |
+| **Веб, режим разработки** | `npm run dev` (`server.ts`, Express + Vite) | Пакет `@duckdb/node-api@2.0.1-r.1` на сервере (`/api/duckdb/*`) или DuckDB-WASM | Прокси сервера (`/api/clickhouse/*`) |
 
 Однопоточный бандл `base` и worker загружаются локально. Если запуск не удался за 10 секунд или произошла ошибка, Lens повторяет попытку через jsDelivr с той же версией бандла. Пакет `@duckdb/duckdb-wasm@1.33.1-dev129.0` содержит DuckDB 2.0.1. Версию движка проверяет `SELECT version()`.
 

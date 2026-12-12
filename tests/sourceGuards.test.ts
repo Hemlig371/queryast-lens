@@ -227,7 +227,7 @@ describe('source guards', () => {
 
     it('PRAGMA и Init SQL выполняются с ожиданием, без пустых колбэков', () => {
       expect(src).not.toMatch(/dbObj\.run\([^\n]*\(\) => \{\}\)/);
-      expect(src).toMatch(/await applyDuckDbPragmas\(db, config\)/);
+      expect(src).toMatch(/await applyDuckDbPragmas\(connection, config\)/);
       expect(src).toMatch(/await applyDuckDbPragmas\(db, req\.body\)/);
     });
 
@@ -239,8 +239,8 @@ describe('source guards', () => {
       expect(wasm).toMatch(/options\.threads > 0/);
     });
 
-    it('подготовленный оператор освобождается', () => {
-      expect(src).toContain('stmt.finalize()');
+    it('результат Neo освобождается в finally', () => {
+      expect(src).toMatch(/finally \{\s*result\.closeSync\(\)/);
     });
   });
 });
