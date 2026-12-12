@@ -137,5 +137,23 @@ mod tests {
         }
     }
 
-}
 
+    #[test]
+    fn production_schema_sql_fixtures() {
+        let Ok(folder) = std::env::var("LENS_ARROW_FIXTURE_DIR") else { return; };
+        let path = std::path::Path::new(&folder);
+        let fixture = path.join("schema-steps.json");
+        if !fixture.exists() { return; }
+        let steps: serde_json::Value = serde_json::from_slice(&std::fs::read(fixture).unwrap()).unwrap();
+        let conn = connection();
+        for (i, step) in steps.as_array().unwrap().iter().enumerate() {
+            let sql = step["sql"].as_str().unwrap();
+            if step["setup"].as_bool().unwrap() {
+                conn.execute_batch(sql).unwrap();
+            } else {
+                let bytes = query_arrow_ipc(&conn, sql).unwrap_or_else(|e| panic!("schema query {i}: {e}"));
+                std::fs::write(path.join(format!("schema-{i}.native.arrow")), bytes).unwrap();
+            }
+        }
+    }
+}

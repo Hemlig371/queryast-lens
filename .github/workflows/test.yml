@@ -35,6 +35,21 @@ jobs:
         id: analysis_sql
         run: npm run test:analysis-sql
 
+      - name: Real DuckDB WASM and Express/Neo integration
+        run: |
+          node --import tsx tests/schemaDuckdb.integration.mjs
+          node --import tsx tests/duckdbExpress.integration.mjs
+
+      - name: Real ClickHouse schema integration
+        run: |
+          container=$(docker run -d --rm -p 127.0.0.1:8123:8123 -e CLICKHOUSE_USER=lens -e CLICKHOUSE_PASSWORD=lens_test clickhouse:25.8.12.129)
+          trap 'docker stop "$container" >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 60); do
+            if curl -fsS -u lens:lens_test http://127.0.0.1:8123/ping; then break; fi
+            sleep 1
+          done
+          node --import tsx tests/schemaClickhouse.integration.mjs
+
       - name: Test summary
         if: always()
         env:
