@@ -13,7 +13,13 @@ export interface SchemaColumnItem {
   keys?: string[];
 }
 
-export interface SchemaIndex { kind: 'index' | 'projection'; name: string; type: string }
+export interface SchemaIndex {
+  kind: 'index' | 'projection';
+  name: string;
+  type: string;
+  expression?: string;
+  definition?: string;
+}
 
 export interface SchemaCacheEntry {
   dbKey: string;

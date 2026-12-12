@@ -89,7 +89,18 @@ if (process.argv.includes('--clickhouse')) {
     assert.equal(failed.status, 'failed');
     await checkParity('ClickHouse error', failed);
   }
-  console.log('Native ClickHouse result confirmed.');
+  const schema = await invoke('get_schema');
+  assert.ok(Array.isArray(schema.tables));
+  assert.ok(!('payload' in schema));
+  const table = schema.tables.find(row=>row.database_name==='system' && row.table_name==='columns');
+  if (table) {
+    const {database_name,schema_name,table_name}=table;
+    const details=await invoke('get_schema',{table:{database_name,schema_name,table_name}});
+    assert.equal(details.table_name,table_name);
+    assert.ok(details.columns.some(column=>column.column_name==='name'));
+    assert.deepEqual(await invoke('get_schema',{table:{database_name,schema_name,table_name}}),details);
+  }
+  console.log('Native ClickHouse result and schema confirmed.');
 } else {
   assert.equal((await result(await execute('CREATE OR REPLACE TEMP TABLE mcp_smoke AS SELECT 1 AS id;'))).status, 'completed');
   let schema;
@@ -103,11 +114,17 @@ if (process.argv.includes('--clickhouse')) {
     }
   }
   assert.ok(schema, 'schema refresh did not complete');
-  const table = schema.payload.find(row => row.table_name === 'mcp_smoke');
+  assert.ok(Array.isArray(schema.tables));
+  assert.ok(!('payload' in schema));
+  const table = schema.tables.find(row => row.table_name === 'mcp_smoke');
   assert.ok(table);
   const { database_name, schema_name, table_name } = table;
   const columns = await invoke('get_schema', { table: { database_name, schema_name, table_name } });
-  assert.equal(columns.payload[0].column_name, 'id');
+  assert.equal(columns.table_name, table_name);
+  assert.equal(columns.columns[0].column_name, 'id');
+  assert.deepEqual(columns.columns[0].keys, []);
+  assert.deepEqual(columns.indexes, []);
+  assert.deepEqual(await invoke('get_schema', { table: { database_name, schema_name, table_name } }), columns);
 
   await invoke('edit_tab', { operation: 'replace_all', text: 'SELECT 0;' });
   await assert.rejects(invoke('execute_selection', { range: { from: 0, to: 9 } }));

@@ -8,6 +8,7 @@ export const duckSetup = [
   'CREATE TABLE parent (a INTEGER, b INTEGER, PRIMARY KEY(a,b))',
   'CREATE TABLE "child\'s" (z VARCHAR, a INTEGER, b INTEGER, PRIMARY KEY(a,b), FOREIGN KEY(a,b) REFERENCES parent(a,b))',
   'CREATE INDEX ix_z ON "child\'s"(z)',
+  'CREATE UNIQUE INDEX ix_ab ON "child\'s"(a,b)',
   'CREATE VIEW child_view AS SELECT z,a,b FROM "child\'s"',
   'CREATE MACRO lens_test_macro(x) AS x + 1',
 ];
@@ -36,11 +37,14 @@ export async function checkDuckMetadata(run, setup = run) {
   }
   const details = await once(run, r => readDetails('duckdb','memory','main',"child's",'Tables',r), detailSql('duckdb','memory','main',"child's").extended);
   assert.deepEqual(details.columns, [
-    {column_name:'z',data_type:'VARCHAR'},
+    {column_name:'z',data_type:'VARCHAR',keys:[]},
     {column_name:'a',data_type:'INTEGER',keys:['PRIMARY KEY','FOREIGN KEY']},
     {column_name:'b',data_type:'INTEGER',keys:['PRIMARY KEY','FOREIGN KEY']},
   ]);
-  assert.deepEqual(details.indexes, [{kind:'index',name:'ix_z',type:''}]);
+  assert.deepEqual(details.indexes.map(i=>[i.kind,i.name,i.type]), [['index','ix_ab','UNIQUE'],['index','ix_z','']]);
+  assert.match(details.indexes[0].expression,/a.*b/);
+  assert.match(details.indexes[1].expression,/z/);
+  for (const index of details.indexes) assert.match(index.definition,/CREATE .*INDEX/i);
   const view = await once(run, r => readDetails('duckdb','memory','main','child_view','Views',r), detailSql('duckdb','memory','main','child_view').extended);
   assert.deepEqual(view.columns.map(c => c.column_name), ['z','a','b']);
   const macro = await once(run, r => readDetails('duckdb','memory','main','lens_test_macro','Macros',r));
@@ -72,7 +76,7 @@ export async function checkClickHouseMetadata(run) {
     assert.ok(populated.tables.some(t => isSystemDb('clickhouse',t.database_name)));
     const details = await once(run,r => readDetails('clickhouse',db,db,table,'Tables',r),detailSql('clickhouse',db,db,table).extended);
     assert.deepEqual(details.columns, [
-      {column_name:'z',data_type:'String'},
+      {column_name:'z',data_type:'String',keys:[]},
       {column_name:'a',data_type:'UInt32',keys:['PRIMARY KEY','ORDER BY']},
       {column_name:'b',data_type:'UInt32',keys:['PARTITION BY']},
       {column_name:'c',data_type:'UInt32',keys:['ORDER BY']},
@@ -81,6 +85,30 @@ export async function checkClickHouseMetadata(run) {
       ['index','a_idx'],['index','z_idx'],['projection','a_proj'],['projection','z_proj'],
     ]);
     assert.ok(details.indexes.every(i => typeof i.type === 'string' && i.type.length));
+    assert.equal(details.indexes[0].expression,'c');
+    assert.equal(details.indexes[1].expression,'z');
+    assert.match(details.indexes[0].type,/minmax/i);
+    assert.match(details.indexes[1].type,/bloom_filter/i);
+    assert.match(details.indexes[2].expression,/b/);
+    assert.match(details.indexes[3].expression,/z/);
+    for (const projection of details.indexes.slice(2)) assert.match(projection.definition,/SELECT/i);
+    const sql = detailSql('clickhouse',db,db,table);
+    const calls = [];
+    const restricted = await readDetails('clickhouse',db,db,table,'Tables',async q => {
+      calls.push(q);
+      if (q===sql.extended) throw Error('restricted catalogs');
+      return run(q);
+    });
+    assert.deepEqual(restricted,{columns:details.columns});
+    assert.deepEqual(calls,[sql.extended,sql.withKeys]);
+    const basicCalls = [];
+    const basic = await readDetails('clickhouse',db,db,table,'Tables',async q => {
+      basicCalls.push(q);
+      if (q!==sql.fallback) throw Error('restricted metadata');
+      return run(q);
+    });
+    assert.deepEqual(basic,{columns:details.columns.map(({column_name,data_type})=>({column_name,data_type}))});
+    assert.deepEqual(basicCalls,[sql.extended,sql.withKeys,sql.fallback]);
     const view = await once(run,r => readDetails('clickhouse',db,db,'child_view','Views',r),detailSql('clickhouse',db,db,'child_view').extended);
     assert.deepEqual(view.columns.map(c => c.column_name), ['z','a']);
   } finally { await run('DROP DATABASE lens_metadata'); }

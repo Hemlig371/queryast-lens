@@ -252,5 +252,15 @@ it('schema ClickHouse fallback accepts any live route error and keeps the abort 
 
 it('does not persist macro error placeholders in the schema cache', () => {
   const loader = read('src/App.tsx').split('const fetchTableColumns =')[1].split('const handleToggleTableNode =')[0];
-  expect(loader).toMatch(/if \(cacheable === false\) return columns;\s*publishSchema/);
+  expect(loader).toMatch(/if \(cacheable === false\) return columns;\s*const nextIndexes/);
+  expect(loader).toMatch(/if \(indexes !== undefined\) nextIndexes\[tableKey\] = indexes;\s*else delete nextIndexes\[tableKey\]/);
+});
+
+it('MCP schema uses current refs and the shared loaders, not the filtered React tree', () => {
+  const branch = read('src/App.tsx').split("case 'get_schema':")[1].split("case 'execute_selection':")[0];
+  expect(branch).toContain('snapshot: () => schemaRef.current');
+  expect(branch).toContain('epoch: () => schemaEpoch.current');
+  expect(branch).toContain('fetchDuckDbSchema(true, signal)');
+  expect(branch).toContain('fetchTableColumns(');
+  expect(branch).not.toMatch(/publicColumns|currentSchema|groupedDuckDbSchema|schemaSearchTerm/);
 });

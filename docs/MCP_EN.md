@@ -38,11 +38,13 @@ MCP starts disabled every time Lens opens. Locking the Vault after startup leave
 | --- | --- |
 | `get_active_tab` | Read the active SQL tab's title, current text and selection. |
 | `edit_tab` | Use `replace_all`, `replace_range`, `append` or `replace_selection` with `text`. For `replace_range`, add `from` and `to`. |
-| `get_schema` | Read the schema tree. To load one table's columns, pass `table` with `database_name`, `schema_name` and `table_name` from the tree. |
+| `get_schema` | Read schema metadata or one object's details. For an object, pass `table` with `database_name`, `schema_name` and `table_name` from `tables`. |
 | `execute_selection` | Run the current selection or a nonempty `range` with `from` and `to`. For the entire tab use `scope: "all"` without `range`. A null parameter is treated as omitted. The required `sql` argument must exactly match the selected editor text; otherwise returns `SQL_MISMATCH`. Returns a `query_id` and status. |
 | `get_query_result` | Read the result captured for `query_id` or omit it to read the active tab's current page. |
 | `wait_for_query` | Wait up to 10 seconds for `query_id`. Use `timeout_ms` for a shorter wait. Repeat as needed. |
 | `cancel_query` | Request cancellation for `query_id` using Lens's normal control. Keep the query's tab active when cancelling. |
+
+`get_schema` returns structured JSON (not an array or a `payload` wrapper). Without `table`, the result contains `tables` and, when available, `databases` and `schemas`. With `table`, it returns the object's fields from `tables` (including available size and estimated row count), `columns`, and the available `indexes` array (indexes and projections with `kind`, `name`, `type`, optional `expression` and `definition`). A column's `keys: []` means no keys; an omitted `keys` means key metadata is unavailable. Likewise, `indexes: []` means known empty, while an omitted field means unavailable or unloaded metadata. Macros retain their parameters, return type and description in `columns`; errors yield an uncached `macro()` placeholder. The schema tree, MCP and autocomplete share one cache; listing objects does not load all table details.
 
 Editor offsets are zero-based UTF-16 offsets with an exclusive end. Lens keeps the last 16 MCP executions in memory until the server is switched off. An execution stays `cancelling` until the Lens execution function returns. For ClickHouse the existing cancellation path closes the client HTTP request. Server-side cancellation depends on ClickHouse.
 

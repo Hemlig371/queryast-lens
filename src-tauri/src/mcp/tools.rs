@@ -57,7 +57,7 @@ pub struct Table {
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Schema {
-    /// Omit for the schema tree. Supply existing names from the tree for one table's columns.
+    /// Omit for the schema tree. Supply existing names from tables for one object's metadata.
     table: Option<Table>,
 }
 
@@ -183,7 +183,7 @@ impl LensTools {
         self.run(Command::EditTab(args)).await
     }
 
-    #[tool(description = "Read the active connection's schema or load columns for one table.")]
+    #[tool(description = "Read schema metadata: tables and available databases/schemas, or one object's fields, columns, key flags and available indexes/projections. Missing fields mean unavailable metadata; empty arrays mean known empty results.")]
     async fn get_schema(
         &self,
         Parameters(args): Parameters<Schema>,

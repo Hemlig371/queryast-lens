@@ -124,7 +124,7 @@ import { createTauriProvider, createVfsProvider } from './utils/fileTreeProvider
 import { WasmFileManagerModal } from './components/WasmFileManagerModal';
 import { ClickhouseModal } from './components/ClickhouseModal';
 import { ClickhouseConfig, parseClickhouseCopy, parseClickhouseResponse, RowLimitError, getClickhouseUrl, getClickhouseHeaders, isTauriEnvironment, isCapacitorEnvironment, executeClickhouseQueryTauri, executeClickhouseQueryCapacitor, executeClickhouseCopyToTauri, executeClickhouseCopyToCapacitor, executeClickhouseCopyFromTauri, cancelClickhouseQueryTauri } from './lib/clickhouse';
-import { isSystemDb, readTree, readDetails } from './utils/schemaMetadata';
+import { isSystemDb, readTree, readDetails, readMcpSchema } from './utils/schemaMetadata';
 import { getSchemaCache, saveSchemaCache, type SchemaCacheEntry } from './utils/schemaDbCache';
 import { replaceSecretsInSql } from './utils/vaultStorage';
 import { useMcpBridge, type McpCommand } from './mcp/useMcpBridge';
@@ -698,22 +698,25 @@ export default function App() {
 
   const fetchTableColumns = async (dbName: string, schemaName: string, tableName: string, tableType: string, signal?: AbortSignal) => {
     const tableKey = buildTableColumnsKey(schemaEngine, dbName, schemaName, tableName);
-    const cached = schemaRef.current?.tableColumnsMap[tableKey];
-    if (cached) return cached;
-    const pending = pendingDetails.current.get(tableKey);
-    if (pending) return pending;
     const epoch = schemaEpoch.current;
     const live = () => epoch === schemaEpoch.current && schemaDbKeyRef.current === schemaDbKey && !signal?.aborted;
-    if (!live() || pendingTree.current) return;
+    if (!live() || pendingTree.current || schemaRef.current?.dbKey !== schemaDbKey) return;
+    const cached = schemaRef.current.tableColumnsMap[tableKey];
+    if (cached !== undefined) return cached;
+    const pending = pendingDetails.current.get(tableKey);
+    if (pending) return pending;
     schemaRequestsRef.current++;
     const task = readDetails(schemaEngine, dbName, schemaName, tableName, tableType, schemaRunner(live, signal), live)
       .then(({columns, indexes, cacheable}) => {
         const entry = schemaRef.current;
         if (!live() || !entry || entry.dbKey !== schemaDbKey) return;
         if (cacheable === false) return columns;
+        const nextIndexes = { ...entry.indexes };
+        if (indexes !== undefined) nextIndexes[tableKey] = indexes;
+        else delete nextIndexes[tableKey];
         publishSchema({ ...entry, timestamp: Date.now(),
           tableColumnsMap: { ...entry.tableColumnsMap, [tableKey]: columns },
-          indexes: { ...entry.indexes, [tableKey]: indexes },
+          indexes: nextIndexes,
         }, true);
         return columns;
       }).catch(error => {
@@ -3085,33 +3088,18 @@ export default function App() {
         return { edited: true };
       case 'get_schema': {
         requireConnection();
-        const ensureConnection = () => {
-          if (signal.aborted) throw new Error('MCP_STOPPED');
-          if (schemaDbKeyRef.current !== schemaDbKey) throw new Error('CONNECTION_CHANGED');
-        };
-        let rows = currentSchema && !pendingTree.current
-          ? duckDbSchema : null;
-        if (!rows) {
-          requireIdle();
-          rows = await fetchDuckDbSchema(true, signal) ?? null;
-        }
-        ensureConnection();
-        if (!rows) throw new Error('SCHEMA_UNAVAILABLE');
-        const table = command.args.table;
-        if (!table) return rows;
-        const { database_name, schema_name, table_name } = table;
-        const found = rows.find(row => row.database_name === database_name &&
-          row.schema_name === schema_name && row.table_name === table_name);
-        if (!found) throw new Error('TABLE_NOT_FOUND');
-        const key = buildTableColumnsKey(schemaEngine, database_name, schema_name, table_name);
-        const cached = schemaRef.current?.tableColumnsMap[key];
-        const publicColumns = (items: any[]) => items.map(({column_name, data_type}) => ({column_name, data_type}));
-        if (cached) return publicColumns(cached);
-        requireIdle();
-        const columns = await fetchTableColumns(database_name, schema_name, table_name, found.table_type, signal);
-        ensureConnection();
-        if (!columns) throw new Error('COLUMNS_UNAVAILABLE');
-        return publicColumns(columns);
+        return readMcpSchema(schemaEngine, command.args.table, {
+          snapshot: () => schemaRef.current?.dbKey === schemaDbKey ? schemaRef.current : null,
+          epoch: () => schemaEpoch.current,
+          checkConnection: () => {
+            if (signal.aborted) throw new Error('MCP_STOPPED');
+            if (schemaDbKeyRef.current !== schemaDbKey) throw new Error('CONNECTION_CHANGED');
+          },
+          treePending: () => !!pendingTree.current,
+          requireIdle,
+          loadTree: () => fetchDuckDbSchema(true, signal),
+          loadColumns: table => fetchTableColumns(table.database_name, table.schema_name, table.table_name, table.table_type, signal),
+        });
       }
       case 'execute_selection': {
         requireConnection();
@@ -6402,18 +6390,29 @@ export default function App() {
                                                             </div>
                                                           )}
                                                           {!!indexes?.length && (
-                                                            <div className="text-[10px]">
-                                                              <button type="button" className="flex items-center gap-1 px-1.5 py-0.5 hover:bg-slate-400/10 rounded"
+                                                            <div className="mb-1">
+                                                              <button type="button" className={`w-full text-[11px] font-semibold px-2 py-1 flex items-center gap-1.5 rounded cursor-pointer select-none transition-colors ${theme === 'dark' ? 'hover:bg-slate-800 text-slate-500' : 'hover:bg-slate-200 text-slate-600'}`}
                                                                 aria-expanded={!!expandedSchemaNodes[indexNode]} onClick={() => toggleSchemaNode(indexNode)}>
-                                                                <ListTree className="w-3 h-3" /> Indexes
+                                                                <ListTree className="w-3 h-3 opacity-70 shrink-0" />
+                                                                <span className="truncate">Indexes</span>
                                                               </button>
-                                                              {expandedSchemaNodes[indexNode] && indexes.map(index => (
-                                                                <div key={index.kind + index.name} className="flex items-center gap-1 pl-3 py-0.5" title={`${index.name} (${index.type || index.kind})`}>
-                                                                  {index.kind === 'index' ? <ListTree className="w-3 h-3 shrink-0" /> : <Layers className="w-3 h-3 shrink-0" />}
-                                                                  <span className="truncate flex-1">{index.name}</span>
-                                                                  <span className="opacity-60 font-mono truncate">{index.type}</span>
+                                                              {expandedSchemaNodes[indexNode] && (
+                                                                <div className="pl-2 border-l ml-2 border-slate-400/20 mt-1">
+                                                                  {indexes.map(index => {
+                                                                    const details = [index.expression || index.definition, index.type].filter(Boolean).join(' · ');
+                                                                    const full = [index.name, index.kind, index.type, index.expression, index.definition].filter(Boolean).join('\n');
+                                                                    return (
+                                                                      <div key={index.kind + index.name} className={`text-[10px] flex items-center justify-between gap-2 px-1.5 py-0.5 rounded ${theme === 'dark' ? 'text-slate-400' : 'text-slate-600'}`} title={full}>
+                                                                        {index.kind === 'index' ? <ListTree className="w-3 h-3 shrink-0 opacity-75" /> : <Layers className="w-3 h-3 shrink-0 opacity-75" />}
+                                                                        <span className="font-mono truncate min-w-0 flex-1">{index.name}</span>
+                                                                        <span className="text-[9px] opacity-60 shrink-0 font-mono max-w-[120px] truncate text-right">
+                                                                          {details.length > 22 ? details.slice(0, 20) + '…' : details}
+                                                                        </span>
+                                                                      </div>
+                                                                    );
+                                                                  })}
                                                                 </div>
-                                                              ))}
+                                                              )}
                                                             </div>
                                                           )}
                                                         </div>

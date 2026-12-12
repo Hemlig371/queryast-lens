@@ -1,5 +1,7 @@
 import './setupIndexedDB';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import { readMcpSchema } from '../src/utils/schemaMetadata';
+import { buildTableColumnsKey } from '../src/utils/schemaKeys';
 import {
   saveSchemaCache,
   getSchemaCache,
@@ -109,4 +111,93 @@ describe('schemaDbCache (IndexedDB database schema cache)', () => {
     const stale = await getSchemaCache('stale_db');
     expect(stale).toBeNull();
   });
+});
+
+const table = {database_name:'lens_test',schema_name:'main',table_name:'orders',table_type:'Tables' as const,estimated_rows:4};
+const key = buildTableColumnsKey('duckdb','lens_test','main','orders');
+const columns = [{column_name:'id',data_type:'INTEGER',keys:['PRIMARY KEY']},{column_name:'amount',data_type:'DECIMAL(12,2)',keys:[]}];
+const index = {kind:'index' as const,name:'idx_amount',type:'',expression:'[amount]',definition:'CREATE INDEX idx_amount ON orders(amount);'};
+
+it('preserves known empty and unavailable metadata through IndexedDB and MCP', async () => {
+  const legacy: SchemaCacheEntry = {dbKey:'legacy_mcp',timestamp:Date.now(),tables:[table],tableColumnsMap:{[key]:[{column_name:'id',data_type:'INTEGER'}]}};
+  const known: SchemaCacheEntry = {dbKey:'known_mcp',timestamp:Date.now(),tables:[table],databases:['lens_test'],schemas:[],tableColumnsMap:{[key]:columns},indexes:{[key]:[]}};
+  const indexed: SchemaCacheEntry = {...known,dbKey:'indexed_mcp',indexes:{[key]:[index]}};
+  await importSchemaCacheEntries([legacy,known,indexed]);
+  for (const original of [legacy,known,indexed]) {
+    const snapshot = await getSchemaCache(original.dbKey);
+    expect(snapshot).toEqual(original);
+    const loadTree = vi.fn(), loadColumns = vi.fn(), requireIdle = vi.fn();
+    const access = {snapshot:()=>snapshot,epoch:()=>0,checkConnection:()=>{},treePending:()=>false,loadTree,loadColumns,requireIdle};
+    const tree = await readMcpSchema('duckdb',undefined,access);
+    const details = await readMcpSchema('duckdb',table,access);
+    if (original===legacy) {
+      expect(tree).toEqual({tables:[table]});
+      expect(details).toEqual({...table,columns:legacy.tableColumnsMap[key]});
+    } else {
+      expect(tree).toEqual({tables:[table],databases:['lens_test'],schemas:[]});
+      expect(details).toEqual({...table,columns,indexes:original.indexes![key]});
+    }
+    expect(loadTree).not.toHaveBeenCalled();
+    expect(loadColumns).not.toHaveBeenCalled();
+    expect(requireIdle).not.toHaveBeenCalled();
+  }
+});
+
+it('MCP loads only missing metadata, reuses the shared snapshot, and reads published rather than returned columns', async () => {
+  let snapshot: SchemaCacheEntry | null = null;
+  let epoch = 0;
+  const loadTree = vi.fn(async () => {
+    ++epoch;
+    snapshot = {dbKey:'live',timestamp:0,tables:[table],databases:['lens_test'],schemas:[],tableColumnsMap:{}};
+    return [table];
+  });
+  const loadColumns = vi.fn(async () => {
+    snapshot = {...snapshot!,tableColumnsMap:{[key]:columns},indexes:{[key]:[index]}};
+    return [{column_name:'stale',data_type:'VARCHAR'}];
+  });
+  const access = {snapshot:()=>snapshot,epoch:()=>epoch,checkConnection:()=>{},treePending:()=>false,requireIdle:()=>{},loadTree,loadColumns};
+  expect(await readMcpSchema('duckdb',undefined,access)).toEqual({tables:[table],databases:['lens_test'],schemas:[]});
+  expect(loadColumns).not.toHaveBeenCalled();
+  expect(await readMcpSchema('duckdb',table,access)).toEqual({...table,columns,indexes:[index]});
+  expect(await readMcpSchema('duckdb',table,access)).toEqual({...table,columns,indexes:[index]});
+  expect(loadTree).toHaveBeenCalledTimes(1);
+  expect(loadColumns).toHaveBeenCalledTimes(1);
+  expect(snapshot!.tableColumnsMap[key]).toEqual(columns);
+});
+
+it('MCP returns an uncached macro fallback only for the current call', async () => {
+  const macro = {...table,table_name:'m',table_type:'Macros' as const};
+  const snapshot: SchemaCacheEntry = {dbKey:'live',timestamp:0,tables:[macro],tableColumnsMap:{}};
+  const fallback = [{column_name:'macro()',data_type:'macro'}];
+  const loadColumns = vi.fn(async()=>fallback);
+  const access = {snapshot:()=>snapshot,epoch:()=>0,checkConnection:()=>{},treePending:()=>false,requireIdle:()=>{},loadTree:vi.fn(),loadColumns};
+  expect(await readMcpSchema('duckdb',macro,access)).toEqual({...macro,columns:fallback});
+  expect(await readMcpSchema('duckdb',macro,access)).toEqual({...macro,columns:fallback});
+  expect(loadColumns).toHaveBeenCalledTimes(2);
+  expect(snapshot.tableColumnsMap).toEqual({});
+});
+
+it('MCP rejects stale metadata from a refresh or reconnection to the same database key', async () => {
+  for (const phase of ['tree','columns']) {
+    let epoch=0;
+    const entry: SchemaCacheEntry = {dbKey:'same',timestamp:0,tables:[table],tableColumnsMap:{}};
+    let snapshot: SchemaCacheEntry | null = phase==='tree' ? null : entry;
+    const access = {
+      snapshot:()=>snapshot,epoch:()=>epoch,checkConnection:()=>{},treePending:()=>false,requireIdle:()=>{},
+      loadTree: async () => { ++epoch; await Promise.resolve(); ++epoch; snapshot=entry; return [table]; },
+      loadColumns: async () => { await Promise.resolve(); ++epoch; snapshot={...entry,tableColumnsMap:{[key]:columns}}; return columns; },
+    };
+    await expect(readMcpSchema('duckdb',table,access)).rejects.toThrow('CONNECTION_CHANGED');
+  }
+});
+
+it('MCP rejects an aborted schema operation and preserves the busy guard for uncached data', async () => {
+  const snapshot: SchemaCacheEntry = {dbKey:'live',timestamp:0,tables:[table],tableColumnsMap:{}};
+  let aborted=false;
+  const access = {snapshot:()=>snapshot,epoch:()=>0,checkConnection:()=>{if(aborted)throw Error('MCP_STOPPED');},
+    treePending:()=>false,requireIdle:()=>{},loadTree:vi.fn(),loadColumns:vi.fn(async()=>{aborted=true;return columns;})};
+  await expect(readMcpSchema('duckdb',table,access)).rejects.toThrow('MCP_STOPPED');
+  aborted=false;
+  await expect(readMcpSchema('duckdb',table,{...access,requireIdle:()=>{throw Error('BUSY');}})).rejects.toThrow('BUSY');
+  expect(access.loadColumns).toHaveBeenCalledTimes(1);
 });
