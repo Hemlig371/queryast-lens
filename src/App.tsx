@@ -6399,14 +6399,23 @@ export default function App() {
                                                               {expandedSchemaNodes[indexNode] && (
                                                                 <div className="pl-2 border-l ml-2 border-slate-400/20 mt-1">
                                                                   {indexes.map(index => {
-                                                                    const details = [index.expression || index.definition, index.type].filter(Boolean).join(' · ');
+                                                                    const expression = index.expression?.trim() || index.definition || '';
                                                                     const full = [index.name, index.kind, index.type, index.expression, index.definition].filter(Boolean).join('\n');
                                                                     return (
                                                                       <div key={index.kind + index.name} className={`text-[10px] flex items-center justify-between gap-2 px-1.5 py-0.5 rounded ${theme === 'dark' ? 'text-slate-400' : 'text-slate-600'}`} title={full}>
                                                                         {index.kind === 'index' ? <ListTree className="w-3 h-3 shrink-0 opacity-75" /> : <Layers className="w-3 h-3 shrink-0 opacity-75" />}
                                                                         <span className="font-mono truncate min-w-0 flex-1">{index.name}</span>
-                                                                        <span className="text-[9px] opacity-60 shrink-0 font-mono max-w-[120px] truncate text-right">
-                                                                          {details.length > 22 ? details.slice(0, 20) + '…' : details}
+                                                                        <span className="text-[9px] opacity-60 font-mono flex items-center gap-1 shrink-0 min-w-0 max-w-[60%] text-right">
+                                                                          {expression && (
+                                                                            <span className="truncate min-w-0">
+                                                                              {expression.length > 22 ? expression.slice(0, 20) + '…' : expression}
+                                                                            </span>
+                                                                          )}
+                                                                          {index.type && (
+                                                                            <span className="shrink-0 truncate max-w-full">
+                                                                              {index.type.length > 22 ? index.type.slice(0, 20) + '…' : index.type}
+                                                                            </span>
+                                                                          )}
                                                                         </span>
                                                                       </div>
                                                                     );
