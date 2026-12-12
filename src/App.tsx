@@ -3405,7 +3405,7 @@ export default function App() {
       case 'execute_selection': {
         requireConnection();
         requireIdle();
-        selectSqlForMcp(requireEditor(), sqlRef.current, command.args.sql, command.args.range);
+        selectSqlForMcp(requireEditor(), sqlRef.current, command.args.sql, command.args.range, command.args.scope);
         return queries.start(handleExecuteDuckDbQuery);
       }
       case 'get_query_result':

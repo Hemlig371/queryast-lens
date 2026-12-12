@@ -17,7 +17,7 @@ use tokio::{net::TcpListener, task::JoinSet};
 use tokio_util::sync::CancellationToken;
 
 pub const ADDRESS: &str = "127.0.0.1:48292";
-const MAX_REQUEST: usize = 1024 * 1024;
+const MAX_REQUEST: usize = 4 * 1024 * 1024;
 const MAX_CONNECTIONS: usize = 32;
 type Body = BoxBody<Bytes, Infallible>;
 type Service = StreamableHttpService<LensTools, LocalSessionManager>;
@@ -70,7 +70,7 @@ async fn route(request: Request<Incoming>, service: Service, bearer: Arc<str>) -
     {
         Ok(Ok(body)) => body.to_bytes(),
         Ok(Err(err)) if err.is::<http_body_util::LengthLimitError>() => {
-            return reject(StatusCode::PAYLOAD_TOO_LARGE, "MCP message exceeds 1 MiB");
+            return reject(StatusCode::PAYLOAD_TOO_LARGE, "MCP message exceeds 4 MiB");
         }
         Ok(Err(_)) => return reject(StatusCode::BAD_REQUEST, "Invalid MCP message body"),
         Err(_) => return reject(StatusCode::REQUEST_TIMEOUT, "MCP message body timeout"),
