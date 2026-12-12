@@ -8,7 +8,7 @@
 
 | Оболочка | Как запускается | DuckDB | ClickHouse |
 | :--- | :--- | :--- | :--- |
-| **Десктоп** (Tauri 1, Rust) | `npm run tauri dev` / `npm run tauri build` | Нативный DuckDB в Rust (`src-tauri/src/main.rs`), доступ к файлам на диске; также доступен DuckDB-WASM | HTTP-клиент на Rust (`reqwest`) |
+| **Десктоп** (Tauri 1, Rust) | `npm run tauri dev` / `npm run tauri build` | Нативный DuckDB 2.0.1 в Rust (`src-tauri/src/main.rs`), доступ к файлам на диске; также доступен DuckDB-WASM | HTTP-клиент на Rust (`reqwest`) |
 | **Android** (Capacitor 6) | `npx cap …` (папку `android/` создаёт CI) | DuckDB-WASM в WebView | `CapacitorHttp` (обходит CORS); `COPY FROM` недоступен. Узкая раскладка, системная кнопка «Назад» (`@capacitor/app`) |
 | **Веб, режим разработки** | `npm run dev` (`server.ts`, Express + Vite) | Пакет `duckdb` на сервере (`/api/duckdb/*`) или DuckDB-WASM | Прокси сервера (`/api/clickhouse/*`) |
 

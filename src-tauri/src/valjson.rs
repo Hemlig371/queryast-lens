@@ -58,6 +58,7 @@ fn scalar_to_json(v: &Value) -> JsonValue {
         Value::Int(n) => JsonValue::from(*n),
         Value::BigInt(n) => JsonValue::String(n.to_string()),
         Value::HugeInt(n) => JsonValue::String(n.to_string()),
+        Value::UHugeInt(n) => JsonValue::String(n.to_string()),
         Value::UTinyInt(n) => JsonValue::from(*n),
         Value::USmallInt(n) => JsonValue::from(*n),
         Value::UInt(n) => JsonValue::from(*n),
@@ -67,7 +68,7 @@ fn scalar_to_json(v: &Value) -> JsonValue {
         Value::Decimal(n) => JsonValue::String(n.to_string()),
         Value::Text(s) => JsonValue::String(s.clone()),
         Value::Enum(s) => JsonValue::String(s.clone()),
-        Value::Blob(b) => JsonValue::String(format!("<blob {} bytes>", b.len())),
+        Value::Blob(b) | Value::Geometry(b) => JsonValue::String(format!("<blob {} bytes>", b.len())),
         Value::Date32(days) => date_cell(*days),
         Value::Time64(unit, t) => {
             let (secs, nanos) = timefmt::split_units(*t, per_second(unit));

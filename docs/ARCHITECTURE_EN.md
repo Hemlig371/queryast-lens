@@ -8,7 +8,7 @@ The same React interface runs in three shells:
 
 | Shell | How it runs | DuckDB | ClickHouse |
 | :--- | :--- | :--- | :--- |
-| **Desktop** (Tauri 1, Rust) | `npm run tauri dev` / `npm run tauri build` | Native DuckDB in Rust (`src-tauri/src/main.rs`) with access to files on disk; DuckDB-WASM is also available | Rust HTTP client (`reqwest`) |
+| **Desktop** (Tauri 1, Rust) | `npm run tauri dev` / `npm run tauri build` | Native DuckDB 2.0.1 in Rust (`src-tauri/src/main.rs`) with access to files on disk; DuckDB-WASM is also available | Rust HTTP client (`reqwest`) |
 | **Android** (Capacitor 6) | `npx cap …` (the `android/` folder is created by CI) | DuckDB-WASM in the WebView | `CapacitorHttp` (bypasses CORS); `COPY FROM` is unavailable. Narrow layout, system Back button (`@capacitor/app`) |
 | **Web, development mode** | `npm run dev` (`server.ts`, Express + Vite) | The `duckdb` package on the server (`/api/duckdb/*`) or DuckDB-WASM | Server proxy (`/api/clickhouse/*`) |
 
