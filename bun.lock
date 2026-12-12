@@ -18,7 +18,7 @@
         "@codemirror/language": "^6.10.0",
         "@codemirror/state": "^6.4.0",
         "@codemirror/view": "^6.26.0",
-        "@duckdb/duckdb-wasm": "^1.33.1-dev57.0",
+        "@duckdb/duckdb-wasm": "1.33.1-dev129.0",
         "@lezer/highlight": "^1.2.0",
         "@perspective-dev/client": "5.9.0",
         "@perspective-dev/server": "5.9.0",
@@ -147,7 +147,7 @@
 
     "@csstools/css-tokenizer": ["@csstools/css-tokenizer@4.0.2", "", {}, ""],
 
-    "@duckdb/duckdb-wasm": ["@duckdb/duckdb-wasm@1.33.1-dev57.0", "", { "dependencies": { "apache-arrow": "^17.0.0", "qs": "^6.14.1" } }, ""],
+    "@duckdb/duckdb-wasm": ["@duckdb/duckdb-wasm@1.33.1-dev129.0", "", { "dependencies": { "apache-arrow": "^17.0.0" } }, "sha512-seRBu01D3qfiz+QIqeohEBQejKUvBPZHgrwVTnm+ktVmbQcPRx+I3DoCaDZZZ1DnGVAjf6HROArjalBZOqqZTQ=="],
 
     "@esbuild/win32-x64": ["@esbuild/win32-x64@0.25.12", "", { "os": "win32", "cpu": "x64" }, ""],
 

@@ -12,6 +12,8 @@ The same React interface runs in three shells:
 | **Android** (Capacitor 6) | `npx cap …` (the `android/` folder is created by CI) | DuckDB-WASM in the WebView | `CapacitorHttp` (bypasses CORS); `COPY FROM` is unavailable. Narrow layout, system Back button (`@capacitor/app`) |
 | **Web, development mode** | `npm run dev` (`server.ts`, Express + Vite) | The `duckdb` package on the server (`/api/duckdb/*`) or DuckDB-WASM | Server proxy (`/api/clickhouse/*`) |
 
+Lens loads the single-threaded `base` bundle and worker locally. If initialization fails or takes longer than 10 seconds, Lens retries with the same bundle version from jsDelivr. The `@duckdb/duckdb-wasm@1.33.1-dev129.0` package contains DuckDB 2.0.1. Use `SELECT version()` to verify the engine version.
+
 Environment detection: `isTauriEnvironment()` / `isCapacitorEnvironment()` (`src/lib/clickhouse.ts`) and the `isWasmMode` flag in `App.tsx`. If neither Tauri nor the Express server is available, the application falls back to DuckDB-WASM. For server calls, `fetchApiJson` tries the same origin, then `127.0.0.1`/`localhost` on ports 48291 and 3000.
 
 ## 2. The main component

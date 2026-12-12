@@ -7,10 +7,8 @@ if (!fs.existsSync(targetDir)) {
 }
 
 const files = [
-  'duckdb-mvp.wasm',
-  'duckdb-browser-mvp.worker.js',
-  'duckdb-eh.wasm',
-  'duckdb-browser-eh.worker.js',
+  'duckdb-base.wasm',
+  'duckdb-browser-base.worker.js',
 ];
 
 const srcDir = path.resolve('node_modules/@duckdb/duckdb-wasm/dist');

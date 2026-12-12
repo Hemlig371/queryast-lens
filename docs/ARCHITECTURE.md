@@ -12,6 +12,8 @@
 | **Android** (Capacitor 6) | `npx cap …` (папку `android/` создаёт CI) | DuckDB-WASM в WebView | `CapacitorHttp` (обходит CORS); `COPY FROM` недоступен. Узкая раскладка, системная кнопка «Назад» (`@capacitor/app`) |
 | **Веб, режим разработки** | `npm run dev` (`server.ts`, Express + Vite) | Пакет `duckdb` на сервере (`/api/duckdb/*`) или DuckDB-WASM | Прокси сервера (`/api/clickhouse/*`) |
 
+Однопоточный бандл `base` и worker загружаются локально. Если запуск не удался за 10 секунд или произошла ошибка, Lens повторяет попытку через jsDelivr с той же версией бандла. Пакет `@duckdb/duckdb-wasm@1.33.1-dev129.0` содержит DuckDB 2.0.1. Версию движка проверяет `SELECT version()`.
+
 Определение среды: `isTauriEnvironment()` / `isCapacitorEnvironment()` (`src/lib/clickhouse.ts`) и флаг `isWasmMode` в `App.tsx`. Если ни Tauri, ни сервер Express недоступны, приложение переходит на DuckDB-WASM. Для обращений к серверу `fetchApiJson` пробует тот же адрес, затем `127.0.0.1`/`localhost` на портах 48291 и 3000.
 
 ## 2. Главный компонент
