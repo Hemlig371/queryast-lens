@@ -61,6 +61,7 @@ export interface UiVisibilitySettings {
   showWin1251Button?: boolean;
   showSaveFile: boolean;
   showFormatSql: boolean;
+  showWrapSql?: boolean;
   showCompactSql?: boolean;
   showCopySql: boolean;
   showMaximizeButton: boolean;
@@ -125,6 +126,7 @@ export const DEFAULT_UI_VISIBILITY: UiVisibilitySettings = {
   showWin1251Button: true,
   showSaveFile: true,
   showFormatSql: true,
+  showWrapSql: true,
   showCompactSql: true,
   showCopySql: true,
   showMaximizeButton: true,
@@ -1156,6 +1158,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     { key: 'showHistory', label: 'История версий', desc: 'История снимков и автосохранений' },
                     { key: 'showMaximizeButton', label: 'Кнопки «Развернуть»', desc: 'Скрывает кнопки Graph и Editor' },
                     { key: 'showFormatSql', label: 'Кнопка «Формат»', desc: 'Авто-форматирование SQL' },
+                    { key: 'showWrapSql', label: 'Кнопка «Перенос»', desc: 'Перенос строки' },
                     { key: 'showCompactSql', label: 'Кнопка «Формат в одну строку»', desc: 'Замена переносов строк на пробелы' },
                     { key: 'showCopySql', label: 'Кнопка «Copy SQL»', desc: 'Копирование текста в буфер обмена' },
                   ].map((item) => {

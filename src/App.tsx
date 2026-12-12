@@ -4802,18 +4802,20 @@ export default function App() {
               <Settings className="w-3.5 h-3.5" />
             </button>
 
-            <button
-              onClick={() => setIsWrapSql(!isWrapSql)}
-              className={`flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-md font-mono transition-all shrink-0 ${
-                isWrapSql
-                  ? 'bg-blue-600 text-white font-bold'
-                  : theme === 'dark' ? 'text-slate-300 hover:text-slate-100' : 'text-slate-700 hover:text-slate-900'
-              }`}
-              title={t('Перенос строки')}
-            >
-              <WrapText className="w-3 h-3" />
-              <span>{t('Перенос')}</span>
-            </button>
+            {uiVisibility.showWrapSql !== false && (
+              <button
+                onClick={() => setIsWrapSql(!isWrapSql)}
+                className={`flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-md font-mono transition-all shrink-0 ${
+                  isWrapSql
+                    ? 'bg-blue-600 text-white font-bold'
+                    : theme === 'dark' ? 'text-slate-300 hover:text-slate-100' : 'text-slate-700 hover:text-slate-900'
+                }`}
+                title={t('Перенос строки')}
+              >
+                <WrapText className="w-3 h-3" />
+                <span>{t('Перенос')}</span>
+              </button>
+            )}
 
             {uiVisibility.showFormatSql && (
             <button
@@ -7808,18 +7810,20 @@ export default function App() {
                 </button>
                 )}
 
-                <button
-                  onClick={() => setIsWrapSql(!isWrapSql)}
-                  className={`flex items-center gap-1 text-xs px-2.5 py-1 rounded transition-all ${
-                    isWrapSql
-                      ? 'bg-blue-600 text-white font-bold'
-                      : theme === 'dark' ? 'text-slate-300 hover:text-slate-100' : 'text-slate-700 hover:text-slate-900'
-                  }`}
-                  title={t('Перенос строки')}
-                >
-                  <WrapText className="w-3.5 h-3.5" />
-                  <span>{t('Перенос')}</span>
-                </button>
+                {uiVisibility.showWrapSql !== false && (
+                  <button
+                    onClick={() => setIsWrapSql(!isWrapSql)}
+                    className={`flex items-center gap-1 text-xs px-2.5 py-1 rounded transition-all ${
+                      isWrapSql
+                        ? 'bg-blue-600 text-white font-bold'
+                        : theme === 'dark' ? 'text-slate-300 hover:text-slate-100' : 'text-slate-700 hover:text-slate-900'
+                    }`}
+                    title={t('Перенос строки')}
+                  >
+                    <WrapText className="w-3.5 h-3.5" />
+                    <span>{t('Перенос')}</span>
+                  </button>
+                )}
 
                 {uiVisibility.showFormatSql && (
                 <button

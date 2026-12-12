@@ -245,6 +245,7 @@ export const EN_DICT: Record<string, string> = {
   "Кнопка «Скрыть редактор»": "«Hide Editor» button",
   "Кнопка «Формат в одну строку»": "«Single line format» button",
   "Кнопка «Формат»": "«Format» button",
+  "Кнопка «Перенос»": "«Word Wrap» button",
   "Кнопка и форма «+ Создать шаблон»": "«+ New Template» button and form",
   "Кнопка Миникарты": "Minimap Button",
   "Кнопка скрытия левой панели": "Left panel collapse button",

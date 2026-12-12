@@ -125,7 +125,7 @@ Before execution, the editor automatically performs safe variable substitution. 
 * Case conversion, moving lines (`Alt + Up` / `Alt + Down`) and pasting at the beginning / end of lines (`Ctrl + Shift + V`, `Ctrl + Alt + V`) work only while the focus is in the editor text; from the search and replace field they do not change the document.
 * `Ctrl + 1` .. `Ctrl + 9` — Switch directly to tab 1 through 9 (modifier configurable in Hotkeys settings).
 * **Mouse Tab Management**: Middle-click (mouse wheel click) on a tab header closes it; the `+` button creates a new tab.
-* `Alt + W` — Toggle word wrap in editor.
+* `Alt + W` — Toggle word wrap in editor. Hiding the Word Wrap button in interface settings affects both editor layouts and keeps this shortcut active.
 * `Alt + F` — Maximize editor to fullscreen.
 * `Alt + T` — Toggle theme (Dark / Light).
 * `Ctrl + ,` — Open app settings.
