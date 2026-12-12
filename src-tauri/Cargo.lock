@@ -3951,7 +3951,7 @@ checksum = "5688da11ccf90d77535f99e6ea6db13c1c8930cfd0f48a28e00127750724006d"
 
 [[package]]
 name = "queryast-lens"
-version = "9.1.1"
+version = "9.2.0"
 dependencies = [
  "arrow-ipc",
  "chrono",
