@@ -849,7 +849,9 @@ export async function exportToExcel({
       } else {
         const rawVal = rowObj[col.key];
 
-        if (rawVal === null || rawVal === undefined || rawVal === '') {
+        if (rawVal === null || rawVal === undefined) {
+          cell.value = null;
+        } else if (rawVal === '') {
           cell.value = '';
         } else if (typeof rawVal === 'boolean') {
           cell.value = rawVal;
