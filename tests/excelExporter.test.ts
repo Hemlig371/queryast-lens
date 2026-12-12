@@ -254,7 +254,7 @@ it('preserves NULL versus empty text and cell styles after XLSX round trip', asy
     data: [row, row],
     columns,
     columnTypes: {nil:'Int32', missing:'Int32', empty:'String', zero:'Int32', textZero:'String', bool:'Boolean', decimal:'Float64', formula:'String'},
-    settings: {...DEFAULT_EXCEL_SETTINGS, enableTotalsRow:false, enableRowZebra:true, numberFormat:'decimal'},
+    settings: {...DEFAULT_EXCEL_SETTINGS, enableTotalsRow:false, enableRowZebra:true, numberFormat:'decimal2'},
   });
   const calls = vi.mocked(downloadFileWithFallback).mock.calls;
   const wb = new ExcelJS.Workbook();
