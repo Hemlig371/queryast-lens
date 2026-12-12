@@ -23,7 +23,22 @@ for (const {name} of cases) {
   const actual = tableFromIPC(await readFile(join(folder, `${name}.native.arrow`)));
   assert.ok(expected.schema.fields.length>0,`${name}: invalid empty WASM reference schema`);
   assert.deepEqual(actual.schema.fields.map(f => f.name), expected.schema.fields.map(f => f.name));
-  assert.equal(normalized(actual.toArray().map(r => r.toJSON())), normalized(expected.toArray().map(r => r.toJSON())), name);
+  assert.equal(actual.numRows, expected.numRows, name);
+  const rows = actual.toArray().map(r => r.toJSON());
+  const reference = expected.toArray().map(r => r.toJSON());
+  // Native and WASM can accumulate SUM(revenue) in different orders.
+  // Limit rounding tolerance to finite Float64 pivot sums, keeping all other cells exact.
+  for (const [i, field] of expected.schema.fields.entries()) {
+    if (!field.name.endsWith('|revenue') || field.type.toString() !== 'Float64' ||
+        actual.schema.fields[i].type.toString() !== 'Float64') continue;
+    for (let j = 0; j < rows.length; j++) {
+      const a = rows[j][field.name], b = reference[j][field.name];
+      if (Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= 8 * Number.EPSILON * Math.abs(b)) {
+        rows[j][field.name] = b;
+      }
+    }
+  }
+  assert.equal(normalized(rows), normalized(reference), name);
   console.log(`Native SQL replay matches WASM: ${name} (${actual.numRows} rows)`);
 }
-console.log('Rust Arrow 58 IPC decoded successfully by Lens JS Arrow 17.');
+console.log('Rust Arrow 60 IPC decoded successfully by Lens JS Arrow 17.');

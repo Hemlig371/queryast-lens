@@ -310,6 +310,7 @@ async fn execute_query(
                             ValueRef::Int(n) => json!(n),
                             ValueRef::BigInt(n) => json!(n.to_string()),
                             ValueRef::HugeInt(n) => json!(n.to_string()),
+                            ValueRef::UHugeInt(n) => json!(n.to_string()),
                             ValueRef::UTinyInt(n) => json!(n),
                             ValueRef::USmallInt(n) => json!(n),
                             ValueRef::UInt(n) => json!(n),
@@ -322,7 +323,7 @@ async fn execute_query(
                                 let s = String::from_utf8_lossy(t).to_string();
                                 JsonValue::String(s)
                             }
-                            ValueRef::Blob(b) => JsonValue::String(format!("<blob {} bytes>", b.len())),
+                            ValueRef::Blob(b) | ValueRef::Geometry(b) => JsonValue::String(format!("<blob {} bytes>", b.len())),
                             // даты и время без chrono: `NaiveDateTime` для моментов до 1970 года с долей секунды и для
                             // `infinity` давал None, и unwrap внутри duckdb-rs ронял весь запрос.
                             ValueRef::Date32(days) => valjson::date_cell(days),

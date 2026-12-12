@@ -6,7 +6,9 @@ import type { Extension } from '@codemirror/state';
 import { EditorView, keymap, drawSelection, dropCursor, lineNumbers, Decoration } from '@codemirror/view';
 import { history, historyKeymap, standardKeymap, insertNewline } from '@codemirror/commands';
 import { getSavedHotkeys, getSavedUiVisibilitySettings, getQuickActionTemplates, QuickActionTemplate } from './SettingsModal';
-import { SchemaTableItem } from '../utils/schemaDbCache';
+import { columnChoices, type ColumnChoice } from '../editor/columnCompletion';
+import type { SchemaEngine } from '../utils/schemaKeys';
+import { SchemaTableItem, type SchemaCacheEntry } from '../utils/schemaDbCache';
 import { compactSql } from '../utils/sqlFormat';
 import { SQL_KEYWORDS, getCustomAutocompleteTemplates } from '../editor/templates';
 import type { AutocompleteTemplate } from '../editor/templates';
@@ -73,6 +75,8 @@ interface SqlEditorProps {
   isFullScreen?: boolean;
   editorRef?: React.MutableRefObject<SqlEditorRef | null>;
   schemaTables?: SchemaTableItem[];
+  schemaEngine?: SchemaEngine;
+  tableColumnsMap?: SchemaCacheEntry['tableColumnsMap'];
   /**
    * Идентификатор документа (например, id вкладки). При смене редактор сбрасывает undo-историю,
    * чтобы Ctrl+Z не «перетаскивал» текст из другой вкладки. Выделение и скролл запоминаются по docId.
@@ -172,7 +176,7 @@ export const SqlEditor = React.memo(function SqlEditor(props: SqlEditorProps) {
 
   const [showQuickActionsPopup, setShowQuickActionsPopup] = useState<boolean>(false);
   const [customTemplates, setCustomTemplates] = useState<AutocompleteTemplate[]>(getCustomAutocompleteTemplates);
-  const [suggestions, setSuggestions] = useState<string[]>([]);
+  const [suggestions, setSuggestions] = useState<(string | ColumnChoice)[]>([]);
   const [selectedIndex, setSelectedIndex] = useState<number>(0);
   const [showAutocomplete, setShowAutocomplete] = useState<boolean>(false);
   const [caretPos, setCaretPos] = useState<PopupPos>({ top: 30, left: 30, isAbove: false });
@@ -274,8 +278,9 @@ export const SqlEditor = React.memo(function SqlEditor(props: SqlEditorProps) {
     const textBefore = line.text.slice(0, sel.head - line.from);
     const match = textBefore.match(AUTOCOMPLETE_WORD_RE);
 
-    if (match || forceShow) {
-      const typed = match ? match[1].toUpperCase() : '';
+    const columns = columnChoices(textBefore, L.schemaEngine, L.schemaTables, L.tableColumnsMap);
+    if (match || forceShow || columns.length) {
+      const typed = match ? match[1].toUpperCase() : columns.length ? textBefore.toUpperCase() : '';
       const customKeywords = ui.current.customTemplates
         .filter(tpl => tpl && typeof tpl.keyword === 'string')
         .map(tpl => tpl.keyword);
@@ -296,10 +301,11 @@ export const SqlEditor = React.memo(function SqlEditor(props: SqlEditorProps) {
         filtered = [...filtered, ...filteredTables.slice(0, 15 - filtered.length)];
       }
 
-      if (filtered.length > 0) {
-        const pos = computePopupPos(view, sel.head, Math.min(200, 36 + filtered.length * 28));
+      const choices = [...filtered, ...columns.slice(0, 15 - filtered.length)];
+      if (choices.length > 0) {
+        const pos = computePopupPos(view, sel.head, Math.min(200, 36 + choices.length * 28));
         if (pos) {
-          setSuggestions(filtered);
+          setSuggestions(choices);
           setSelectedIndex(0);
           setCaretPos(pos);
           setShowAutocomplete(true);
@@ -310,7 +316,7 @@ export const SqlEditor = React.memo(function SqlEditor(props: SqlEditorProps) {
     setShowAutocomplete(false);
   };
 
-  const applySuggestion = (keyword: string) => {
+  const applySuggestion = (keyword: string | ColumnChoice) => {
     const view = viewRef.current;
     const L = latest.current;
     if (!view || !L.onChange) return;
@@ -318,6 +324,22 @@ export const SqlEditor = React.memo(function SqlEditor(props: SqlEditorProps) {
     const line = view.state.doc.lineAt(sel.head);
     const textBefore = line.text.slice(0, sel.head - line.from);
     const match = textBefore.match(AUTOCOMPLETE_WORD_RE);
+    if (typeof keyword !== 'string') {
+      const current = columnChoices(textBefore, L.schemaEngine, L.schemaTables, L.tableColumnsMap)
+        .find(col => col.name === keyword.name);
+      setShowAutocomplete(false);
+      if (!current) return;
+      const from = sel.head - current.replace;
+      const closing = view.state.doc.sliceString(from, from + 1) === current.quote &&
+        view.state.doc.sliceString(sel.head, sel.head + 1) === current.quote;
+      view.focus();
+      view.dispatch({
+        changes: { from, to: sel.head + Number(closing), insert: current.insert },
+        selection: { anchor: from + current.insert.length },
+        scrollIntoView: true, userEvent: 'input.complete',
+      });
+      return;
+    }
     if (!match) return;
 
     const wordStart = sel.head - match[1].length;
@@ -1249,7 +1271,8 @@ export const SqlEditor = React.memo(function SqlEditor(props: SqlEditorProps) {
               }`}
             >
               <div ref={autocompleteContainerRef} className="max-h-40 overflow-y-auto">
-                {suggestions.map((kw, idx) => {
+                {suggestions.map((choice, idx) => {
+                  const kw = typeof choice === 'string' ? choice : choice.name;
                   const customMatch = customTemplates.find(t => t.keyword === kw);
                   const tableMatch = schemaTables?.find(t => (t.schema_name ? `${t.schema_name}.${t.table_name}` : t.table_name) === kw);
                   let tableBadge = '[tbl]';
@@ -1263,12 +1286,12 @@ export const SqlEditor = React.memo(function SqlEditor(props: SqlEditorProps) {
 
                   return (
                     <button
-                      key={kw}
+                      key={idx + kw}
                       type="button"
                       onMouseDown={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
-                        applySuggestion(kw);
+                        applySuggestion(choice);
                       }}
                       onClick={(e) => {
                         e.preventDefault();
@@ -1282,7 +1305,7 @@ export const SqlEditor = React.memo(function SqlEditor(props: SqlEditorProps) {
                     >
                       <span className="truncate pr-1">{kw}</span>
                       <span className={`text-[10px] shrink-0 font-medium ${idx === selectedIndex ? 'text-blue-200' : 'text-slate-400'}`}>
-                        {tableMatch ? tableBadge : (customMatch ? t('шаблон') : t('ключевое слово'))}
+                        {typeof choice !== 'string' ? choice.type : tableMatch ? tableBadge : (customMatch ? t('шаблон') : t('ключевое слово'))}
                       </span>
                     </button>
                   );

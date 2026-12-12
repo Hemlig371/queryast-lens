@@ -83,7 +83,7 @@ import {
   Filter,
   Columns,
   Cpu,
-  ListTree,
+  ListTree, KeyRound,
   Network
 } from 'lucide-react';
 
@@ -124,7 +124,8 @@ import { createTauriProvider, createVfsProvider } from './utils/fileTreeProvider
 import { WasmFileManagerModal } from './components/WasmFileManagerModal';
 import { ClickhouseModal } from './components/ClickhouseModal';
 import { ClickhouseConfig, parseClickhouseCopy, parseClickhouseResponse, RowLimitError, getClickhouseUrl, getClickhouseHeaders, isTauriEnvironment, isCapacitorEnvironment, executeClickhouseQueryTauri, executeClickhouseQueryCapacitor, executeClickhouseCopyToTauri, executeClickhouseCopyToCapacitor, executeClickhouseCopyFromTauri, cancelClickhouseQueryTauri } from './lib/clickhouse';
-import { getSchemaCache, saveSchemaCache } from './utils/schemaDbCache';
+import { isSystemDb, readTree, readDetails } from './utils/schemaMetadata';
+import { getSchemaCache, saveSchemaCache, type SchemaCacheEntry } from './utils/schemaDbCache';
 import { replaceSecretsInSql } from './utils/vaultStorage';
 import { useMcpBridge, type McpCommand } from './mcp/useMcpBridge';
 import { createMcpQueries, type QueryObservation } from './mcp/queryState';
@@ -195,16 +196,15 @@ export default function App() {
     chartType: 'list',
     listSubMode: 'categories',
   });
-  const [schemaSnapshot, setSchemaSnapshot] = useState<{ key: string; rows: any[] } | null>(null);
-  const duckDbSchema = schemaSnapshot?.rows ?? null;
-  const [tableColumnsMap, setTableColumnsMap] = useState<Record<string, any[]>>({});
+  const [connectionRevision, setConnectionRevision] = useState(0);
+  const [schemaSnapshot, setSchemaSnapshot] = useState<SchemaCacheEntry | null>(null);
+  const schemaRef = useRef<SchemaCacheEntry | null>(null);
+  const schemaEpoch = useRef(0);
+  const pendingDetails = useRef(new globalThis.Map<string, Promise<any[] | undefined>>());
+  const pendingTree = useRef<Promise<any[] | undefined> | null>(null);
   const [loadingTableCols, setLoadingTableCols] = useState<Record<string, boolean>>({});
-  const tableColumnsMapRef = useRef<Record<string, any[]>>({});
   const schemaRequestsRef = useRef(0);
   const lastConnectedDbKeyRef = useRef<string | null>(null);
-  useEffect(() => {
-    tableColumnsMapRef.current = tableColumnsMap;
-  }, [tableColumnsMap]);
   const [isSchemaLoading, setIsSchemaLoading] = useState<boolean>(false);
   const [isSchemaZoomed, setIsSchemaZoomed] = useState<boolean>(false);
   const [schemaSearchTerm, setSchemaSearchTerm] = useState<string>(() => savedSession?.schemaSearchTerm || '');
@@ -632,218 +632,114 @@ export default function App() {
     engine: schemaEngine, clickhouse: clickhouseConfig, duckDbPath: duckDbConnectedPath, isWasm: isWasmMode,
   });
   const schemaDbKeyRef = useRef(schemaDbKey);
-  useLayoutEffect(() => { schemaDbKeyRef.current = schemaDbKey; }, [schemaDbKey]);
+  const currentSchema = schemaSnapshot?.dbKey === schemaDbKey ? schemaSnapshot : null;
+  const duckDbSchema = currentSchema?.tables ?? null;
+  const tableColumnsMap = currentSchema?.tableColumnsMap ?? {};
+
+  const publishSchema = (entry: SchemaCacheEntry | null, persist = false) => {
+    schemaRef.current = entry;
+    setSchemaSnapshot(entry);
+    if (persist && entry) void saveSchemaCache(entry);
+  };
+  const resetSchemaRequests = () => {
+    schemaEpoch.current++;
+    pendingDetails.current.clear();
+    setLoadingTableCols({});
+    pendingTree.current = null;
+    setIsSchemaLoading(false);
+  };
+  useLayoutEffect(() => {
+    schemaDbKeyRef.current = schemaDbKey;
+    resetSchemaRequests();
+    lastConnectedDbKeyRef.current = null;
+    publishSchema(null);
+  }, [schemaDbKey, isWasmMode, clickhouseConfig, connectionRevision]);
 
   const toggleSchemaNode = (id: string) => {
     setExpandedSchemaNodes(prev => ({ ...prev, [id]: !prev[id] }));
   };
 
+  const schemaRunner = (live: () => boolean, signal?: AbortSignal) => async (sql: string): Promise<any[]> => {
+    if (!live()) throw new Error('STALE_SCHEMA');
+    let result: any;
+    if (schemaEngine === 'clickhouse' && clickhouseConfig) {
+      if (isTauriEnvironment()) result = await executeClickhouseQueryTauri(clickhouseConfig, sql);
+      else if (isCapacitorEnvironment()) result = await executeClickhouseQueryCapacitor(clickhouseConfig, sql);
+      else {
+        try {
+          result = await fetchApiJson('/api/clickhouse/query', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, signal,
+            body: JSON.stringify({ ...clickhouseConfig, query: sql }),
+          });
+        } catch (error) {
+          if (!live()) throw error;
+          const response = await fetch(getClickhouseUrl(clickhouseConfig), {
+            method: 'POST', headers: getClickhouseHeaders(clickhouseConfig), body: sql, signal,
+          });
+          if (!response.ok) throw new Error(response.statusText);
+          result = await response.json();
+        }
+      }
+    } else if (isWasmMode) result = await queryDuckDbWasm(sql);
+    else if (isTauriEnv) {
+      const data = await tauriInvoke<{ columns: string[]; rows: any[][] }>('execute_query', { sql });
+      if (!Array.isArray(data?.columns) || !Array.isArray(data.rows) ||
+          data.rows.some(row => !Array.isArray(row) || row.length !== data.columns.length)) throw new Error('Invalid schema response');
+      result = rowsFromColumns(data.columns, data.rows).rows;
+    } else {
+      result = await fetchApiJson('/api/duckdb/query', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query: sql }), signal,
+      });
+    }
+    const rows = Array.isArray(result) ? result : result?.data;
+    if (!live() || result?.error || result?.success === false || !Array.isArray(rows)) throw new Error('Invalid schema response');
+    return rows;
+  };
+
   const fetchTableColumns = async (dbName: string, schemaName: string, tableName: string, tableType: string, signal?: AbortSignal) => {
     const tableKey = buildTableColumnsKey(schemaEngine, dbName, schemaName, tableName);
-    if (tableColumnsMapRef.current[tableKey]?.length) return tableColumnsMapRef.current[tableKey];
+    const cached = schemaRef.current?.tableColumnsMap[tableKey];
+    if (cached) return cached;
+    const pending = pendingDetails.current.get(tableKey);
+    if (pending) return pending;
+    const epoch = schemaEpoch.current;
+    const live = () => epoch === schemaEpoch.current && schemaDbKeyRef.current === schemaDbKey && !signal?.aborted;
+    if (!live() || pendingTree.current) return;
     schemaRequestsRef.current++;
-
+    const task = readDetails(schemaEngine, dbName, schemaName, tableName, tableType, schemaRunner(live, signal), live)
+      .then(({columns, indexes, cacheable}) => {
+        const entry = schemaRef.current;
+        if (!live() || !entry || entry.dbKey !== schemaDbKey) return;
+        if (cacheable === false) return columns;
+        publishSchema({ ...entry, timestamp: Date.now(),
+          tableColumnsMap: { ...entry.tableColumnsMap, [tableKey]: columns },
+          indexes: { ...entry.indexes, [tableKey]: indexes },
+        }, true);
+        return columns;
+      }).catch(error => {
+        if (live()) console.warn('Failed to fetch columns', error);
+        return undefined;
+      }).finally(() => {
+        schemaRequestsRef.current--;
+        if (pendingDetails.current.get(tableKey) === task) {
+          pendingDetails.current.delete(tableKey);
+          setLoadingTableCols(prev => ({ ...prev, [tableKey]: false }));
+        }
+      });
+    pendingDetails.current.set(tableKey, task);
     setLoadingTableCols(prev => ({ ...prev, [tableKey]: true }));
-
-    try {
-      let columns: any[] = [];
-
-      if (activeEngine === 'clickhouse' || (!duckDbConnectedPath && !isWasmMode && clickhouseConfig)) {
-        if (!clickhouseConfig) return;
-        const colQuery = `SELECT name AS column_name, type AS data_type FROM system.columns WHERE database = '${dbName.replace(/'/g, "''")}' AND table = '${tableName.replace(/'/g, "''")}' ORDER BY position FORMAT JSON`;
-        let data: any = null;
-        if (isTauriEnvironment()) {
-          try {
-            data = await executeClickhouseQueryTauri(clickhouseConfig, colQuery);
-          } catch (e) {
-            console.warn("Tauri CH table cols query failed:", e);
-          }
-        } else if (isCapacitorEnvironment()) {
-          try {
-            data = await executeClickhouseQueryCapacitor(clickhouseConfig, colQuery);
-          } catch (e) {
-            console.warn("Capacitor CH table cols query failed:", e);
-          }
-        } else {
-          try {
-            data = await fetchApiJson('/api/clickhouse/query', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ ...clickhouseConfig, query: colQuery }),
-            });
-          } catch {
-            const url = getClickhouseUrl(clickhouseConfig);
-            const headers = getClickhouseHeaders(clickhouseConfig);
-            const chRes = await fetch(url, { method: 'POST', headers, body: colQuery });
-            const text = await chRes.text();
-            if (chRes.ok) {
-              try {
-                const parsed = JSON.parse(text);
-                data = { success: true, data: parsed.data || parsed };
-              } catch {}
-            }
-          }
-        }
-        if (data && data.data && Array.isArray(data.data)) {
-          columns = data.data;
-        } else if (data && Array.isArray(data)) {
-          columns = data;
-        }
-      } else {
-        if (tableType === 'Macros') {
-          const macroInfoQuery = `SELECT function_name, parameters, return_type, description FROM duckdb_functions() WHERE function_name = '${tableName.replace(/'/g, "''")}' AND schema_name = '${schemaName.replace(/'/g, "''")}' AND database_name = '${dbName.replace(/'/g, "''")}'`;
-          let rows: any[] = [];
-          try {
-            if (isTauriEnv && !isWasmMode) {
-              const res = await tauriInvoke<{ columns: string[]; rows: any[][] }>('execute_query', { sql: macroInfoQuery });
-              rows = (res?.rows || []).map(r => {
-                const obj: Record<string, any> = {};
-                (res.columns || []).forEach((c, i) => { obj[c] = r[i]; });
-                return obj;
-              });
-            } else if (isWasmMode) {
-              rows = await queryDuckDbWasm(macroInfoQuery);
-            } else {
-              const data = await fetchApiJson("/api/duckdb/query", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ query: macroInfoQuery })
-              });
-              if (data.data) rows = data.data;
-            }
-          } catch (e) {
-            console.warn("Failed to fetch macro details:", e);
-          }
-
-          if (rows && rows.length > 0) {
-            const m = rows[0];
-            const params = Array.isArray(m.parameters) ? m.parameters.join(', ') : (m.parameters || '');
-            columns = [
-              { column_name: `(${params})`, data_type: m.return_type || 'macro' }
-            ];
-            if (m.description) {
-              columns.push({ column_name: m.description, data_type: 'info' });
-            }
-          } else {
-            columns = [{ column_name: 'macro()', data_type: 'macro' }];
-          }
-        } else {
-          const colQuery = `SELECT column_name, data_type FROM duckdb_columns() WHERE database_name = '${dbName.replace(/'/g, "''")}' AND schema_name = '${schemaName.replace(/'/g, "''")}' AND table_name = '${tableName.replace(/'/g, "''")}' ORDER BY column_index`;
-          try {
-            if (isTauriEnv && !isWasmMode) {
-              const res = await tauriInvoke<{ columns: string[]; rows: any[][] }>('execute_query', { sql: colQuery });
-              columns = (res?.rows || []).map(r => {
-                const obj: Record<string, any> = {};
-                (res.columns || []).forEach((c, i) => { obj[c] = r[i]; });
-                return obj;
-              });
-            } else if (isWasmMode) {
-              columns = await queryDuckDbWasm(colQuery);
-            } else {
-              const data = await fetchApiJson("/api/duckdb/query", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ query: colQuery })
-              });
-              if (data.data) columns = data.data;
-            }
-          } catch (e) {
-            console.warn("duckdb_columns() query failed:", e);
-          }
-
-          if (!columns || columns.length === 0) {
-            try {
-              const fallbackColQuery = `SELECT column_name, data_type FROM information_schema.columns WHERE table_name = '${tableName.replace(/'/g, "''")}' AND (table_schema = '${schemaName.replace(/'/g, "''")}' OR table_schema = 'main') ORDER BY ordinal_position`;
-              if (isWasmMode) {
-                columns = await queryDuckDbWasm(fallbackColQuery);
-              } else if (isTauriEnv && !isWasmMode) {
-                const res = await tauriInvoke<{ columns: string[]; rows: any[][] }>('execute_query', { sql: fallbackColQuery });
-                columns = (res?.rows || []).map(r => {
-                  const obj: Record<string, any> = {};
-                  (res.columns || []).forEach((c, i) => { obj[c] = r[i]; });
-                  return obj;
-                });
-              } else {
-                const data = await fetchApiJson("/api/duckdb/query", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ query: fallbackColQuery })
-                });
-                if (data.data) columns = data.data;
-              }
-            } catch (e2) {
-              console.warn("Fallback information_schema.columns failed:", e2);
-            }
-          }
-
-          if (!columns || columns.length === 0) {
-            try {
-              const describeQuery = `DESCRIBE "${tableName.replace(/"/g, '""')}"`;
-              let descRows: any[] = [];
-              if (isWasmMode) {
-                descRows = await queryDuckDbWasm(describeQuery);
-              } else if (isTauriEnv && !isWasmMode) {
-                const res = await tauriInvoke<{ columns: string[]; rows: any[][] }>('execute_query', { sql: describeQuery });
-                descRows = (res?.rows || []).map(r => {
-                  const obj: Record<string, any> = {};
-                  (res.columns || []).forEach((c, i) => { obj[c] = r[i]; });
-                  return obj;
-                });
-              } else {
-                const data = await fetchApiJson("/api/duckdb/query", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ query: describeQuery })
-                });
-                if (data.data) descRows = data.data;
-              }
-              if (descRows && descRows.length > 0) {
-                columns = descRows.map(r => ({
-                  column_name: r.column_name || r.Field || r.name || Object.values(r)[0],
-                  data_type: r.column_type || r.Type || r.type || Object.values(r)[1] || 'TEXT'
-                })).filter(c => c.column_name);
-              }
-            } catch (e3) {
-              console.warn("DESCRIBE table failed:", e3);
-            }
-          }
-        }
-      }
-
-      if (signal && (signal.aborted || schemaDbKeyRef.current !== schemaDbKey)) return;
-      if (columns && columns.length > 0) {
-        setTableColumnsMap(prev => {
-          const updated = { ...prev, [tableKey]: columns };
-          const isCH = activeEngine === 'clickhouse' || (!duckDbConnectedPath && !isWasmMode && clickhouseConfig);
-          const dbKey = buildSchemaDbKey({ engine: isCH && clickhouseConfig ? 'clickhouse' : 'duckdb', clickhouse: clickhouseConfig, duckDbPath: duckDbConnectedPath, isWasm: isWasmMode });
-          if (duckDbSchema) {
-            saveSchemaCache({
-              dbKey,
-              timestamp: Date.now(),
-              tables: duckDbSchema,
-              tableColumnsMap: updated,
-            });
-          }
-          return updated;
-        });
-      }
-      return columns;
-    } catch (e: any) {
-      console.warn(`Failed to fetch columns for ${tableKey}:`, e);
-    } finally {
-      schemaRequestsRef.current--;
-      setLoadingTableCols(prev => ({ ...prev, [tableKey]: false }));
-    }
+    return task;
   };
 
   const handleToggleTableNode = async (dbName: string, schemaName: string, tableName: string, tableType: string) => {
     const nodeKey = `tbl-${dbName}-${schemaName}-${tableName}`;
     const tableKey = buildTableColumnsKey(schemaEngine, dbName, schemaName, tableName);
     
+    if (pendingTree.current) return;
     const isCurrentlyExpanded = !!expandedSchemaNodes[nodeKey];
     setExpandedSchemaNodes(prev => ({ ...prev, [nodeKey]: !isCurrentlyExpanded }));
 
-    if (!isCurrentlyExpanded && !tableColumnsMapRef.current[tableKey]) {
+    if (!isCurrentlyExpanded && !schemaRef.current?.tableColumnsMap[tableKey]) {
       await fetchTableColumns(dbName, schemaName, tableName, tableType);
     }
   };
@@ -852,7 +748,7 @@ export default function App() {
     if (!groupedDuckDbSchema) return;
     const nextState: Record<string, boolean> = {};
     Object.entries(groupedDuckDbSchema).forEach(([dbName, schemas]: any) => {
-      if (dbName.toLowerCase() === 'system') return;
+      if (isSystemDb(schemaEngine, dbName)) return;
       nextState[`db-${dbName}`] = true;
       Object.entries(schemas).forEach(([schemaName, types]: any) => {
         nextState[`sch-${dbName}-${schemaName}`] = true;
@@ -866,10 +762,16 @@ export default function App() {
 
   const groupedDuckDbSchema = useMemo(() => {
     if (!duckDbSchema) return null;
-    const tree: Record<string, Record<string, Record<string, Record<string, { info: any; columns?: any[] }>>>> = {};
+    const tree: Record<string, Record<string, Record<string, Record<string, { info: any; columns?: any[] }>>>> = Object.create(null);
     const term = schemaSearchTerm.toLowerCase();
+    if (!term) {
+      currentSchema?.databases?.forEach(db => { tree[db] = Object.create(null); });
+      currentSchema?.schemas?.forEach(({database_name: db, schema_name: schema}) => {
+        (tree[db] ??= Object.create(null))[schema] = Object.create(null);
+      });
+    }
     
-    duckDbSchema.forEach(item => {
+    duckDbSchema.forEach((item: any) => {
       const tblName = item.table_name || item.name || '';
       const tblMatch = tblName.toLowerCase().includes(term);
       
@@ -896,9 +798,9 @@ export default function App() {
 
       if (term && !tblMatch && !colMatch) return;
       
-      if (!tree[db]) tree[db] = {};
-      if (!tree[db][sch]) tree[db][sch] = {};
-      if (!tree[db][sch][type]) tree[db][sch][type] = {};
+      if (!tree[db]) tree[db] = Object.create(null);
+      if (!tree[db][sch]) tree[db][sch] = Object.create(null);
+      if (!tree[db][sch][type]) tree[db][sch][type] = Object.create(null);
       
       tree[db][sch][type][tbl] = {
         info: item,
@@ -906,7 +808,7 @@ export default function App() {
       };
     });
     return tree;
-  }, [duckDbSchema, tableColumnsMap, schemaSearchTerm, schemaEngine]);
+  }, [currentSchema, duckDbSchema, tableColumnsMap, schemaSearchTerm, schemaEngine]);
 
   const [showSnippetsModal, setShowSnippetsModal] = useState<boolean>(false);
   const [snippetsModalCategory, setSnippetsModalCategory] = useState<string | undefined>(undefined);
@@ -1794,6 +1696,7 @@ export default function App() {
     setIsDuckDbRunning(true);
     try {
       await closeAnalysis();
+      resetSchemaRequests();
       const result = await switchConnection<DuckDbConn>({
         previous,
         // в десктопе Rust заменяет старое соединение только при успехе; для того же файла старое нужно закрыть заранее (блокировка файла)
@@ -1807,6 +1710,7 @@ export default function App() {
       });
       const next = stateAfterSwitch(prevState, result, (e: unknown) => opts.errorPrefix + ((e as any)?.message || String(e)));
       if (next.resetResults) resetConnectionResultsUi();
+      if (result.ok) setConnectionRevision(n => n + 1);
       setClickhouseConfig(next.state.clickhouse);
       setActiveEngine(next.state.engine);
       setDuckDbConnectedPath(next.state.duckDbPath);
@@ -2036,234 +1940,43 @@ export default function App() {
 
   const fetchDuckDbSchema = async (forceRefresh: boolean = false, signal?: AbortSignal) => {
     if (!duckDbConnectedPath && !clickhouseConfig && !isWasmMode) return;
+    if (schemaDbKeyRef.current !== schemaDbKey || signal?.aborted) return;
+    if (pendingTree.current && !forceRefresh) return pendingTree.current;
+    resetSchemaRequests();
+    const epoch = schemaEpoch.current;
+    const live = () => schemaEpoch.current === epoch && schemaDbKeyRef.current === schemaDbKey && !signal?.aborted;
     schemaRequestsRef.current++;
     setIsSchemaLoading(true);
-
     if (forceRefresh) {
-      setTableColumnsMap({});
-      tableColumnsMapRef.current = {};
-      setExpandedSchemaNodes(prev => {
-        const next: Record<string, boolean> = {};
-        Object.keys(prev).forEach(key => {
-          if (!key.startsWith('tbl-') && prev[key]) {
-            next[key] = true;
-          }
-        });
-        return next;
-      });
+      const entry = schemaRef.current;
+      if (entry && entry.dbKey === schemaDbKey) publishSchema({ ...entry, tableColumnsMap: {}, indexes: {} });
+      setExpandedSchemaNodes(prev => Object.fromEntries(Object.entries(prev)
+        .filter(([key, open]) => open && !key.startsWith('tbl-') && !key.startsWith('idx-'))));
     }
-
-    const isCH = activeEngine === 'clickhouse' || (!duckDbConnectedPath && !isWasmMode && clickhouseConfig);
-    const dbKey = buildSchemaDbKey({ engine: isCH && clickhouseConfig ? 'clickhouse' : 'duckdb', clickhouse: clickhouseConfig, duckDbPath: duckDbConnectedPath, isWasm: isWasmMode });
-
-    try {
-      if (isCH) {
-        if (!clickhouseConfig) return;
-        const schemaQuery = "SELECT database AS database_name, database AS schema_name, name AS table_name, CASE WHEN engine LIKE '%MaterializedView%' THEN 'Material Views' WHEN engine LIKE '%View%' THEN 'Views' WHEN engine = 'Dictionary' OR engine LIKE '%Dictionary%' THEN 'Dictionaries' ELSE 'Tables' END AS table_type, total_bytes AS table_bytes FROM system.tables ORDER BY database, table_type, name FORMAT JSON";
-        let data: any = null;
-        if (isTauriEnvironment()) {
-          try {
-            data = await executeClickhouseQueryTauri(clickhouseConfig, schemaQuery);
-          } catch (e: any) {
-            console.warn("Tauri direct Clickhouse schema fetch failed:", e);
-          }
-        } else if (isCapacitorEnvironment()) {
-          try {
-            data = await executeClickhouseQueryCapacitor(clickhouseConfig, schemaQuery);
-          } catch (e: any) {
-            console.warn("Capacitor direct Clickhouse schema fetch failed:", e);
-          }
-        } else {
-          try {
-            data = await fetchApiJson('/api/clickhouse/query', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                ...clickhouseConfig,
-                query: schemaQuery,
-              }),
-            });
-          } catch {
-            const url = getClickhouseUrl(clickhouseConfig);
-            const headers = getClickhouseHeaders(clickhouseConfig);
-            const chRes = await fetch(url, {
-              method: 'POST',
-              headers,
-              body: schemaQuery,
-            });
-            const text = await chRes.text();
-            if (chRes.ok) {
-              try {
-                const parsed = JSON.parse(text);
-                data = { success: true, data: parsed.data || parsed };
-              } catch {
-                // ignore
-              }
-            }
-          }
-        }
-        if (signal && (signal.aborted || schemaDbKeyRef.current !== dbKey)) return;
-        if (data && data.data && Array.isArray(data.data)) {
-          setSchemaSnapshot({ key: dbKey, rows: data.data });
-          saveSchemaCache({
-            dbKey,
-            timestamp: Date.now(),
-            tables: data.data,
-            tableColumnsMap: tableColumnsMapRef.current || {},
-          });
-        }
-        return Array.isArray(data?.data) ? data.data : undefined;
-      }
-
-      let tables: any[] = [];
-      const tablesAndViewsQuery = "SELECT t.database_name, t.schema_name, t.table_name, 'Tables' as table_type, t.estimated_size as estimated_rows FROM duckdb_tables() t UNION ALL SELECT v.database_name, v.schema_name, v.view_name as table_name, 'Views' as table_type, NULL as estimated_rows FROM duckdb_views() v ORDER BY database_name, schema_name, table_type, table_name";
-
-      try {
-        if (isTauriEnv && !isWasmMode) {
-          try {
-            const res = await tauriInvoke<{ columns: string[]; rows: any[][] }>('execute_query', {
-              sql: tablesAndViewsQuery
-            });
-            tables = (res?.rows || []).map(row => {
-              const obj: Record<string, any> = {};
-              (res.columns || []).forEach((col, idx) => {
-                obj[col] = row[idx];
-              });
-              return obj;
-            });
-          } catch (tauriErr) {
-            console.warn("Tauri schema query failed, trying backend/wasm:", tauriErr);
-          }
-        } else if (isWasmMode) {
-          tables = await queryDuckDbWasm(tablesAndViewsQuery);
-        } else {
-          const data = await fetchApiJson("/api/duckdb/query", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ query: tablesAndViewsQuery })
-          });
-          if (data.data) {
-            tables = data.data;
-          }
-        }
-      } catch (e: any) {
-        console.warn("Failed to fetch duckdb tables and views:", e?.message || e);
-      }
-
-      if (!tables || tables.length === 0) {
-        const fallbackQuery = "SELECT table_catalog as database_name, table_schema as schema_name, table_name, CASE WHEN table_type = 'VIEW' THEN 'Views' ELSE 'Tables' END as table_type FROM information_schema.tables ORDER BY table_catalog, table_schema, table_type, table_name";
-        try {
-          if (isWasmMode) {
-            tables = await queryDuckDbWasm(fallbackQuery);
-          } else if (isTauriEnv && !isWasmMode) {
-            const res = await tauriInvoke<{ columns: string[]; rows: any[][] }>('execute_query', { sql: fallbackQuery });
-            tables = (res?.rows || []).map(row => {
-              const obj: Record<string, any> = {};
-              (res.columns || []).forEach((col, idx) => { obj[col] = row[idx]; });
-              return obj;
-            });
-          } else {
-            const data = await fetchApiJson("/api/duckdb/query", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ query: fallbackQuery })
-            });
-            if (data.data) tables = data.data;
-          }
-        } catch (e2) {
-          console.warn("Fallback DuckDB schema query failed:", e2);
-        }
-      }
-
-      if (!tables || tables.length === 0) {
-        try {
-          let showRows: any[] = [];
-          if (isWasmMode) {
-            showRows = await queryDuckDbWasm("SHOW ALL TABLES;");
-          } else if (isTauriEnv && !isWasmMode) {
-            const res = await tauriInvoke<{ columns: string[]; rows: any[][] }>('execute_query', { sql: "SHOW ALL TABLES;" });
-            showRows = (res?.rows || []).map(row => {
-              const obj: Record<string, any> = {};
-              (res.columns || []).forEach((col, idx) => { obj[col] = row[idx]; });
-              return obj;
-            });
-          } else {
-            const data = await fetchApiJson("/api/duckdb/query", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ query: "SHOW ALL TABLES;" })
-            });
-            if (data.data) showRows = data.data;
-          }
-
-          if (showRows && showRows.length > 0) {
-            tables = showRows.map(r => ({
-              database_name: r.database || r.database_name || 'memory',
-              schema_name: r.schema || r.schema_name || 'main',
-              table_name: r.name || r.table_name || '',
-              table_type: r.temporary ? 'Temporary' : 'Tables'
-            })).filter(r => r.table_name);
-          }
-        } catch (e3) {
-          console.warn("SHOW ALL TABLES failed:", e3);
-        }
-      }
-
-      try {
-        const macrosQuery = "SELECT DISTINCT f.database_name, f.schema_name, f.function_name as table_name, 'Macros' as table_type, NULL as estimated_rows FROM duckdb_functions() f WHERE f.function_type LIKE '%macro%' ORDER BY database_name, schema_name, table_name";
-        let macroRows: any[] = [];
-        if (isTauriEnv && !isWasmMode) {
-          const res = await tauriInvoke<{ columns: string[]; rows: any[][] }>('execute_query', { sql: macrosQuery });
-          macroRows = (res?.rows || []).map(row => {
-            const obj: Record<string, any> = {};
-            (res.columns || []).forEach((col, idx) => {
-              obj[col] = row[idx];
-            });
-            return obj;
-          });
-        } else if (isWasmMode) {
-          macroRows = await queryDuckDbWasm(macrosQuery);
-        } else {
-          const data = await fetchApiJson("/api/duckdb/query", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ query: macrosQuery })
-          });
-          if (data.data) {
-            macroRows = data.data;
-          }
-        }
-
-        if (macroRows && macroRows.length > 0) {
-          tables = [...tables, ...macroRows];
-        }
-      } catch (macroErr) {
-        console.warn("Could not fetch DuckDB macros:", macroErr);
-      }
-
-      if (signal && (signal.aborted || schemaDbKeyRef.current !== dbKey)) return;
-      if (tables) {
-        setSchemaSnapshot({ key: dbKey, rows: tables });
-        saveSchemaCache({
-          dbKey,
-          timestamp: Date.now(),
-          tables,
-          tableColumnsMap: tableColumnsMapRef.current || {},
-        });
-      }
-      return tables;
-    } finally {
+    const task = readTree(schemaEngine, schemaRunner(live, signal), live).then(tree => {
+      if (!live()) return;
+      lastConnectedDbKeyRef.current = schemaDbKey;
+      publishSchema({ ...tree, dbKey: schemaDbKey, timestamp: Date.now(), tableColumnsMap: {}, indexes: {} }, true);
+      return tree.tables;
+    }).catch(error => {
+      if (live()) console.warn('Failed to fetch schema', error);
+      return undefined;
+    }).finally(() => {
       schemaRequestsRef.current--;
-      setIsSchemaLoading(false);
-    }
+      if (epoch === schemaEpoch.current) {
+        pendingTree.current = null;
+        setIsSchemaLoading(false);
+      }
+    });
+    pendingTree.current = task;
+    return task;
   };
 
   useEffect(() => {
     let isMounted = true;
     const loadSchema = async () => {
       if (!duckDbConnectedPath && !clickhouseConfig && !isWasmMode) {
-        setSchemaSnapshot(null);
-        setTableColumnsMap({});
+        publishSchema(null);
         lastConnectedDbKeyRef.current = null;
         return;
       }
@@ -2273,21 +1986,18 @@ export default function App() {
         const dbKey = buildSchemaDbKey({ engine: isCH && clickhouseConfig ? 'clickhouse' : 'duckdb', clickhouse: clickhouseConfig, duckDbPath: duckDbConnectedPath, isWasm: isWasmMode });
 
         // Если схема уже загружена в память для этой же БД, не делаем повторный запрос при разворачивании панели
-        if (dbKey === lastConnectedDbKeyRef.current && duckDbSchema !== null) {
+        if (pendingTree.current || (dbKey === lastConnectedDbKeyRef.current && schemaRef.current?.dbKey === dbKey)) {
           return;
         }
 
         lastConnectedDbKeyRef.current = dbKey;
 
         const isInMemory = !isCH && duckDbConnectedPath === ':memory:';
-        const cached = await getSchemaCache(dbKey);
-        if (cached && cached.tables && cached.tables.length > 0 && !isInMemory) {
-          if (isMounted) {
-            setSchemaSnapshot({ key: dbKey, rows: cached.tables });
-            if (cached.tableColumnsMap) {
-              setTableColumnsMap(cached.tableColumnsMap);
-            }
-          }
+        const epoch = schemaEpoch.current;
+        const cached = isInMemory ? null : await getSchemaCache(dbKey);
+        if (!isMounted || epoch !== schemaEpoch.current || pendingTree.current || schemaDbKeyRef.current !== dbKey) return;
+        if (cached && Array.isArray(cached.tables)) {
+          publishSchema({ ...cached, tableColumnsMap: cached.tableColumnsMap || {} });
           // Кэш схемы считается устаревшим через 5 дней. Для :memory: кэш не читается вовсе (isInMemory выше): схема всегда запрашивается заново.
           const STALE_MS = 5 * 24 * 60 * 60 * 1000;
           const isStale = (Date.now() - cached.timestamp) > STALE_MS;
@@ -2305,7 +2015,7 @@ export default function App() {
     return () => {
       isMounted = false;
     };
-  }, [duckDbConnectedPath, clickhouseConfig, activeEngine, showDuckDbSchemaPanel, isWasmMode, duckDbSchema]);
+  }, [duckDbConnectedPath, clickhouseConfig, activeEngine, showDuckDbSchemaPanel, isWasmMode, duckDbSchema, connectionRevision]);
 
   const handleDisconnectDuckDb = async () => {
     setIsDuckDbRunning(true);
@@ -3379,7 +3089,7 @@ export default function App() {
           if (signal.aborted) throw new Error('MCP_STOPPED');
           if (schemaDbKeyRef.current !== schemaDbKey) throw new Error('CONNECTION_CHANGED');
         };
-        let rows = schemaSnapshot?.key === schemaDbKey && !schemaRequestsRef.current
+        let rows = currentSchema && !pendingTree.current
           ? duckDbSchema : null;
         if (!rows) {
           requireIdle();
@@ -3394,18 +3104,19 @@ export default function App() {
           row.schema_name === schema_name && row.table_name === table_name);
         if (!found) throw new Error('TABLE_NOT_FOUND');
         const key = buildTableColumnsKey(schemaEngine, database_name, schema_name, table_name);
-        const cached = tableColumnsMapRef.current[key];
-        if (cached?.length) return cached;
+        const cached = schemaRef.current?.tableColumnsMap[key];
+        const publicColumns = (items: any[]) => items.map(({column_name, data_type}) => ({column_name, data_type}));
+        if (cached) return publicColumns(cached);
         requireIdle();
         const columns = await fetchTableColumns(database_name, schema_name, table_name, found.table_type, signal);
         ensureConnection();
         if (!columns) throw new Error('COLUMNS_UNAVAILABLE');
-        return columns;
+        return publicColumns(columns);
       }
       case 'execute_selection': {
         requireConnection();
         requireIdle();
-        selectSqlForMcp(requireEditor(), sqlRef.current, command.args.sql, command.args.range);
+        selectSqlForMcp(requireEditor(), sqlRef.current, command.args.sql, command.args.range, command.args.scope);
         return queries.start(handleExecuteDuckDbQuery);
       }
       case 'get_query_result':
@@ -5065,6 +4776,8 @@ export default function App() {
                     extractedTableName={extractedTableName}
                     isQuickActionsEnabled={(uiVisibility.showDuckDbConfig || uiVisibility.showClickhouseConfig) && !!duckDbResults && duckDbResults.length > 0 && !isAnyQueryRunning}
                     schemaTables={duckDbSchema || undefined}
+                    schemaEngine={schemaEngine}
+                    tableColumnsMap={currentSchema?.tableColumnsMap}
                     onExecute={(uiVisibility.showDuckDbConfig || uiVisibility.showClickhouseConfig) ? onEditorMenuExecute : undefined}
                     executeState={isDuckDbRunning ? 'running' : ((!duckDbConnectedPath && !clickhouseConfig) || isAnyQueryRunning) ? 'disabled' : 'ready'}
                     onVisualize={onEditorMenuVisualize}
@@ -5090,18 +4803,20 @@ export default function App() {
               <Settings className="w-3.5 h-3.5" />
             </button>
 
-            <button
-              onClick={() => setIsWrapSql(!isWrapSql)}
-              className={`flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-md font-mono transition-all shrink-0 ${
-                isWrapSql
-                  ? 'bg-blue-600 text-white font-bold'
-                  : theme === 'dark' ? 'text-slate-300 hover:text-slate-100' : 'text-slate-700 hover:text-slate-900'
-              }`}
-              title={t('Перенос строки')}
-            >
-              <WrapText className="w-3 h-3" />
-              <span>{t('Перенос')}</span>
-            </button>
+            {uiVisibility.showWrapSql !== false && (
+              <button
+                onClick={() => setIsWrapSql(!isWrapSql)}
+                className={`flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-md font-mono transition-all shrink-0 ${
+                  isWrapSql
+                    ? 'bg-blue-600 text-white font-bold'
+                    : theme === 'dark' ? 'text-slate-300 hover:text-slate-100' : 'text-slate-700 hover:text-slate-900'
+                }`}
+                title={t('Перенос строки')}
+              >
+                <WrapText className="w-3 h-3" />
+                <span>{t('Перенос')}</span>
+              </button>
+            )}
 
             {uiVisibility.showFormatSql && (
             <button
@@ -6256,6 +5971,8 @@ export default function App() {
                         isQuickActionsEnabled={(uiVisibility.showDuckDbConfig || uiVisibility.showClickhouseConfig) && !!duckDbResults && duckDbResults.length > 0 && !isAnyQueryRunning}
                         isFullScreen={true}
                         schemaTables={duckDbSchema || undefined}
+                        schemaEngine={schemaEngine}
+                        tableColumnsMap={currentSchema?.tableColumnsMap}
                         onExecute={(uiVisibility.showDuckDbConfig || uiVisibility.showClickhouseConfig) ? onEditorMenuExecute : undefined}
                         executeState={isDuckDbRunning ? 'running' : ((!duckDbConnectedPath && !clickhouseConfig) || isAnyQueryRunning) ? 'disabled' : 'ready'}
                         onVisualize={() => { onEditorMenuVisualize(); setIsMaximizedSql(false); }}
@@ -6336,6 +6053,7 @@ export default function App() {
                     </span>
                     <div className="flex items-center gap-1">
                       <button 
+                        disabled={isSchemaLoading}
                         onClick={() => fetchDuckDbSchema(true)}
                         className={`p-1 rounded transition-colors ${theme === 'dark' ? 'hover:bg-slate-700 text-slate-400 hover:text-slate-200' : 'hover:bg-slate-200 text-slate-500 hover:text-slate-800'}`}
                         title={hotkeyHint(t('Обновить схему'), hotkeys, 'refreshSchema')}
@@ -6414,8 +6132,8 @@ export default function App() {
                         {Object.keys(groupedDuckDbSchema).length > 0 ? (
                           Object.entries(groupedDuckDbSchema)
                             .sort(([dbA], [dbB]) => {
-                              if (dbA.toLowerCase() === 'system') return 1;
-                              if (dbB.toLowerCase() === 'system') return -1;
+                              const diff = Number(isSystemDb(schemaEngine, dbA)) - Number(isSystemDb(schemaEngine, dbB));
+                              if (diff) return diff;
                               return dbA.localeCompare(dbB);
                             })
                             .map(([dbName, schemas]) => {
@@ -6434,7 +6152,7 @@ export default function App() {
                                     onClick={() => toggleSchemaNode(`db-${dbName}`)}
                                   >
                                     <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                                      <Database className={`w-3.5 h-3.5 shrink-0 ${dbName.toLowerCase() === 'system' ? 'opacity-35' : 'opacity-70'}`} />
+                                      <Database className={`w-3.5 h-3.5 shrink-0 ${isSystemDb(schemaEngine, dbName) ? 'opacity-35' : 'opacity-70'}`} />
                                       <span className="truncate">{dbName}</span>
                                     </div>
 
@@ -6559,9 +6277,11 @@ export default function App() {
                                                       <div className="pl-2 border-l ml-2 border-slate-400/20 mt-1">
                                                         {Object.entries(tables).map(([tableName, tableData]: any) => {
                                                   const itemInfo = tableData.info || {};
-                                                  const cols = tableData.columns;
+                                                  const cols = tableData.columns ?? (itemInfo.table_type === 'Macros' ? [{column_name: 'macro()', data_type: 'macro'}] : null);
                                                   const tableKey = buildTableColumnsKey(schemaEngine, dbName, schemaName, tableName);
                                                   const sizeBadge = getTableSizeBadge([itemInfo]);
+                                                  const indexes = currentSchema?.indexes?.[tableKey];
+                                                  const indexNode = `idx-${tableKey}`;
                                                   const isLoadingCols = !!loadingTableCols[tableKey];
                                                   const isExpanded = !!expandedSchemaNodes[`tbl-${dbName}-${schemaName}-${tableName}`];
 
@@ -6661,6 +6381,7 @@ export default function App() {
                                                                 }}
                                                                 title={`${col.column_name} (${col.data_type})\n${t('Нажмите или перетащите для вставки')}`}
                                                               >
+                                                                {col.keys?.length > 0 && <span title={col.keys.join(', ')}><KeyRound className="w-3 h-3 opacity-75" /></span>}
                                                                 <span className="font-mono truncate min-w-0 flex-1" title={col.column_name}>{col.column_name}</span>
                                                                 {copiedSchemaCol === `${dbName}.${schemaName}.${tableName}.${col.column_name}` ? (
                                                                   <Check className="w-3 h-3 text-emerald-500 shrink-0" />
@@ -6678,6 +6399,21 @@ export default function App() {
                                                           ) : (
                                                             <div className="text-[10px] opacity-50 px-1 py-0.5 italic">
                                                               {t('Данные отсутствуют')}
+                                                            </div>
+                                                          )}
+                                                          {!!indexes?.length && (
+                                                            <div className="text-[10px]">
+                                                              <button type="button" className="flex items-center gap-1 px-1.5 py-0.5 hover:bg-slate-400/10 rounded"
+                                                                aria-expanded={!!expandedSchemaNodes[indexNode]} onClick={() => toggleSchemaNode(indexNode)}>
+                                                                <ListTree className="w-3 h-3" /> Indexes
+                                                              </button>
+                                                              {expandedSchemaNodes[indexNode] && indexes.map(index => (
+                                                                <div key={index.kind + index.name} className="flex items-center gap-1 pl-3 py-0.5" title={`${index.name} (${index.type || index.kind})`}>
+                                                                  {index.kind === 'index' ? <ListTree className="w-3 h-3 shrink-0" /> : <Layers className="w-3 h-3 shrink-0" />}
+                                                                  <span className="truncate flex-1">{index.name}</span>
+                                                                  <span className="opacity-60 font-mono truncate">{index.type}</span>
+                                                                </div>
+                                                              ))}
                                                             </div>
                                                           )}
                                                         </div>
@@ -8075,18 +7811,20 @@ export default function App() {
                 </button>
                 )}
 
-                <button
-                  onClick={() => setIsWrapSql(!isWrapSql)}
-                  className={`flex items-center gap-1 text-xs px-2.5 py-1 rounded transition-all ${
-                    isWrapSql
-                      ? 'bg-blue-600 text-white font-bold'
-                      : theme === 'dark' ? 'text-slate-300 hover:text-slate-100' : 'text-slate-700 hover:text-slate-900'
-                  }`}
-                  title={t('Перенос строки')}
-                >
-                  <WrapText className="w-3.5 h-3.5" />
-                  <span>{t('Перенос')}</span>
-                </button>
+                {uiVisibility.showWrapSql !== false && (
+                  <button
+                    onClick={() => setIsWrapSql(!isWrapSql)}
+                    className={`flex items-center gap-1 text-xs px-2.5 py-1 rounded transition-all ${
+                      isWrapSql
+                        ? 'bg-blue-600 text-white font-bold'
+                        : theme === 'dark' ? 'text-slate-300 hover:text-slate-100' : 'text-slate-700 hover:text-slate-900'
+                    }`}
+                    title={t('Перенос строки')}
+                  >
+                    <WrapText className="w-3.5 h-3.5" />
+                    <span>{t('Перенос')}</span>
+                  </button>
+                )}
 
                 {uiVisibility.showFormatSql && (
                 <button
@@ -8260,7 +7998,7 @@ export default function App() {
         isOpen={showWasmFileModal}
         onClose={() => setShowWasmFileModal(false)}
         theme={theme}
-        onSchemaRefresh={() => fetchDuckDbSchema(true)}
+        onSchemaRefresh={() => pendingTree.current ?? fetchDuckDbSchema(true)}
       />
 
       <ClickhouseModal

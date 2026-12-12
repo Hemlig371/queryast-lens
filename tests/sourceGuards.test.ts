@@ -227,7 +227,7 @@ describe('source guards', () => {
 
     it('PRAGMA и Init SQL выполняются с ожиданием, без пустых колбэков', () => {
       expect(src).not.toMatch(/dbObj\.run\([^\n]*\(\) => \{\}\)/);
-      expect(src).toMatch(/await applyDuckDbPragmas\(db, config\)/);
+      expect(src).toMatch(/await applyDuckDbPragmas\(connection, config\)/);
       expect(src).toMatch(/await applyDuckDbPragmas\(db, req\.body\)/);
     });
 
@@ -239,8 +239,18 @@ describe('source guards', () => {
       expect(wasm).toMatch(/options\.threads > 0/);
     });
 
-    it('подготовленный оператор освобождается', () => {
-      expect(src).toContain('stmt.finalize()');
+    it('результат Neo освобождается в finally', () => {
+      expect(src).toMatch(/finally \{\s*result\.closeSync\(\)/);
     });
   });
+});
+
+it('schema ClickHouse fallback accepts any live route error and keeps the abort signal', () => {
+  const runner = read('src/App.tsx').split('const schemaRunner =')[1].split('const fetchTableColumns =')[0];
+  expect(runner).toMatch(/catch \(error\) \{\s*if \(!live\(\)\) throw error;\s*const response = await fetch\(getClickhouseUrl\(clickhouseConfig\), \{\s*method: 'POST', headers: getClickhouseHeaders\(clickhouseConfig\), body: sql, signal,/);
+});
+
+it('does not persist macro error placeholders in the schema cache', () => {
+  const loader = read('src/App.tsx').split('const fetchTableColumns =')[1].split('const handleToggleTableNode =')[0];
+  expect(loader).toMatch(/if \(cacheable === false\) return columns;\s*publishSchema/);
 });

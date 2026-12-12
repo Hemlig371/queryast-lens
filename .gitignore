@@ -8,6 +8,8 @@ coverage/
 src-tauri/target/
 test-results*
 *.tmp
+public/duckdb/duckdb-browser-base.worker.js
+public/duckdb/duckdb-base.wasm
 public/duckdb/duckdb-browser-eh.worker.js
 public/duckdb/duckdb-browser-mvp.worker.js
 public/duckdb/duckdb-eh.wasm

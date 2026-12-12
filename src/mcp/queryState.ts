@@ -99,7 +99,7 @@ export function createMcpQueries() {
       const completion = execute(entry.observation);
       if (!completion || !entry.run) throw new Error('QUERY_NOT_STARTED');
       // Keep short-lived execution identifiers for the local agent's follow-up calls.
-      if (entries.size >= 8) {
+      if (entries.size >= 16) {
         const oldest = entries.keys().next().value!;
         entries.get(oldest)?.dispose();
         entries.delete(oldest);

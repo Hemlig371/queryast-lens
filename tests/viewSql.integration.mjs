@@ -21,10 +21,11 @@ const require=createRequire(import.meta.url);
 await perspective.init({client:()=>readFile(require.resolve('@perspective-dev/client/dist/wasm/perspective-js.wasm'))});
 await perspective.getCompiledClientWasm();
 const d=require('@duckdb/duckdb-wasm/blocking');
-const path=require.resolve('@duckdb/duckdb-wasm/dist/duckdb-eh.wasm');
-const db=await d.createDuckDB({mvp:{mainModule:path,mainWorker:''},eh:{mainModule:path,mainWorker:''}},new d.ConsoleLogger(d.LogLevel.ERROR),d.NODE_RUNTIME);
+const path=require.resolve('@duckdb/duckdb-wasm/dist/duckdb-base.wasm');
+const db=await d.createDuckDB({base:{mainModule:path,mainWorker:''}},new d.ConsoleLogger(d.LogLevel.ERROR),d.NODE_RUNTIME);
 await db.instantiate(()=>{});
 const conn=db.connect();
+assert.equal(conn.query('SELECT version() AS v').get(0).v, 'v2.0.1');
 conn.query(`CREATE TABLE demo AS SELECT i::INTEGER AS id,
  ['Москва','Казань','Санкт-Петербург','Новосибирск'][1+i%4] AS region,
  ['Hardware','Software','Services'][1+i%3] AS category,

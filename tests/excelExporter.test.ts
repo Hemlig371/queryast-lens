@@ -242,3 +242,49 @@ describe('excelExporter utils', () => {
     });
   });
 });
+
+it('preserves NULL versus empty text and cell styles after XLSX round trip', async () => {
+  const { exportToExcel } = await import('../src/utils/excelExporter');
+  const { DEFAULT_EXCEL_SETTINGS } = await import('../src/types/excelSettings');
+  const { downloadFileWithFallback } = await import('../src/utils/exportUtils');
+  const ExcelJS = (await import('exceljs')).default;
+  const columns = ['nil', 'missing', 'empty', 'zero', 'textZero', 'bool', 'decimal', 'formula'];
+  const row = {nil:null, missing:undefined, empty:'', zero:0, textZero:'0', bool:false, decimal:123.45, formula:'=1+2'};
+  await exportToExcel({
+    data: [row, row],
+    columns,
+    columnTypes: {nil:'Int32', missing:'Int32', empty:'String', zero:'Int32', textZero:'String', bool:'Boolean', decimal:'Float64', formula:'String'},
+    settings: {...DEFAULT_EXCEL_SETTINGS, enableTotalsRow:false, enableRowZebra:true, numberFormat:'decimal2'},
+  });
+  const calls = vi.mocked(downloadFileWithFallback).mock.calls;
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(await calls[calls.length - 1][0].arrayBuffer());
+  const ws = wb.worksheets[0];
+  const cells = ws.getRow(3);
+  const expected = [
+    [null, ExcelJS.ValueType.Null],
+    [null, ExcelJS.ValueType.Null],
+    ['', ExcelJS.ValueType.String],
+    [0, ExcelJS.ValueType.Number],
+    ['0', ExcelJS.ValueType.String],
+    [false, ExcelJS.ValueType.Boolean],
+    [123.45, ExcelJS.ValueType.Number],
+  ];
+  expected.forEach(([value, type], index) => {
+    const cell = cells.getCell(index + 1);
+    expect(cell.value).toBe(value);
+    expect(cell.type).toBe(type);
+  });
+  expect(cells.getCell(8).type).toBe(ExcelJS.ValueType.Formula);
+  expect(cells.getCell(8).formula).toBe('1+2');
+  const numeric = cells.getCell(4);
+  expect(numeric.border.top?.style).toBe('thin');
+  expect(numeric.fill).toMatchObject({type:'pattern',pattern:'solid'});
+  expect(numeric.numFmt).toBeTruthy();
+  for (const index of [1, 2]) {
+    const cell = cells.getCell(index);
+    expect(cell.border).toEqual(numeric.border);
+    expect(cell.fill).toEqual(numeric.fill);
+    expect(cell.numFmt).toEqual(numeric.numFmt);
+  }
+});

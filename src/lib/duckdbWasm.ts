@@ -22,64 +22,63 @@ export async function getDuckDbWasm() {
   if (dbInstance) return dbInstance;
   if (duckDbInitPromise) return duckDbInitPromise;
 
-  duckDbInitPromise = new Promise(async (resolve, reject) => {
-    // После таймаута промис уже отклонён: поздний результат этой попытки не должен ни сбросить промис повторной попытки, ни создать второй экземпляр.
-    let timedOut = false;
-    let timer = setTimeout(() => {
-      timedOut = true;
-      duckDbInitPromise = null;
-      reject(new Error("DuckDB WASM worker initialization timed out"));
-    }, 10000);
+  duckDbInitPromise = (async () => {
+    const duckdb = await import('@duckdb/duckdb-wasm');
+    const duckdbPath = new URL('./duckdb', window.location.href).href;
+    const local = {
+      base: {
+        mainModule: `${duckdbPath}/duckdb-base.wasm`,
+        mainWorker: `${duckdbPath}/duckdb-browser-base.worker.js`,
+      },
+    };
+
+    // При сбое загрузки WASM worker иногда не отвечает. У каждого источника свой таймаут.
+    const startWorker = async (bundles: typeof local) => {
+      let worker: Worker | undefined;
+      let expired = false;
+      let timer: ReturnType<typeof setTimeout>;
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          expired = true;
+          reject(new Error("DuckDB WASM worker initialization timed out"));
+        }, 10000);
+      });
+      const start = async () => {
+        const bundle = await duckdb.selectBundle(bundles);
+        worker = await duckdb.createWorker(bundle.mainWorker!);
+        if (expired) {
+          worker.terminate();
+          throw new Error("DuckDB WASM worker arrived after timeout");
+        }
+        const db = new duckdb.AsyncDuckDB(new duckdb.ConsoleLogger(), worker);
+        await db.instantiate(bundle.mainModule, bundle.pthreadWorker);
+        try {
+          await db.open({ allowUnsignedExtensions: true });
+        } catch (_) {}
+        return db;
+      };
+      try {
+        return await Promise.race([start(), timeout]);
+      } catch (error) {
+        worker?.terminate();
+        throw error;
+      } finally {
+        clearTimeout(timer!);
+      }
+    };
 
     try {
-      const duckdb = await import('@duckdb/duckdb-wasm');
-      
-      const baseUrl = (typeof window !== 'undefined' ? window.location.href : '').replace(/\/[^\/]*$/, '/');
-      const duckdbPath = new URL('./duckdb', baseUrl).href;
-
-      const LOCAL_BUNDLES = {
-        mvp: {
-          mainModule: `${duckdbPath}/duckdb-mvp.wasm`,
-          mainWorker: `${duckdbPath}/duckdb-browser-mvp.worker.js`,
-        },
-        eh: {
-          mainModule: `${duckdbPath}/duckdb-eh.wasm`,
-          mainWorker: `${duckdbPath}/duckdb-browser-eh.worker.js`,
-        },
-      };
-
-      let bundle;
-      try {
-        bundle = await duckdb.selectBundle(LOCAL_BUNDLES);
-      } catch (e) {
-        console.warn("Local DuckDB bundle selection failed, using JSDelivr CDN:", e);
-        bundle = await duckdb.selectBundle(duckdb.getJsDelivrBundles());
-      }
-
-      const worker = await duckdb.createWorker(bundle.mainWorker!);
-      const logger = new duckdb.ConsoleLogger();
-      const db = new duckdb.AsyncDuckDB(logger, worker);
-      await db.instantiate(bundle.mainModule, bundle.pthreadWorker);
-      try {
-        await db.open({ allowUnsignedExtensions: true });
-      } catch (_) {}
-
-      clearTimeout(timer);
-      if (dbInstance) {
-        // Экземпляр уже создан другой попыткой (например, повторной после таймаута): лишний воркер освобождаем.
-        try { await db.terminate(); } catch (_) {}
-        if (!timedOut) resolve(dbInstance);
-        return;
-      }
-      // Поздний успех после таймаута тоже годится: следующий вызов getDuckDbWasm сразу получит готовый экземпляр.
-      dbInstance = db;
-      if (!timedOut) resolve(db);
-    } catch (err) {
-      clearTimeout(timer);
-      if (timedOut) return;
-      duckDbInitPromise = null;
-      reject(err);
+      return await startWorker(local);
+    } catch (error) {
+      console.warn("Local DuckDB initialization failed, using jsDelivr CDN:", error);
+      const { base } = duckdb.getJsDelivrBundles();
+      return startWorker({ base });
     }
+  })().then(db => {
+    dbInstance = db;
+    return db;
+  }).finally(() => {
+    duckDbInitPromise = null;
   });
 
   return duckDbInitPromise;

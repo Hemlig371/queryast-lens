@@ -36,6 +36,9 @@ it('edits the real CodeMirror document, supports undo and redo, and selects only
     expect(() => selectSqlForMcp(editor, sql, 'SELECT 1;', { from: 0, to: 999 })).toThrow('INVALID_RANGE');
     expect(() => selectSqlForMcp(editor, sql, 'SELECT 9;', { from: 10, to: 19 })).toThrow('SQL_MISMATCH');
     expect(editor.getSelection()?.text).toBe('');
+    expect(() => selectSqlForMcp(editor, sql, sql, { from: 0, to: 1 }, 'all')).toThrow('INVALID_SCOPE');
+    act(() => selectSqlForMcp(editor, sql.replace('\n', '\r\n'), sql, null, 'all'));
+    expect(editor.getSelection()?.text).toBe(sql);
     act(() => selectSqlForMcp(editor, sql, 'SELECT 2;', { from: 10, to: 19 }));
     expect(editor.getSelection()?.text).toBe('SELECT 2;');
     expect(() => selectSqlForMcp(editor, sql, 'SELECT 2; ')).toThrow('SQL_MISMATCH');

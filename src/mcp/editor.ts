@@ -30,8 +30,13 @@ export function selectSqlForMcp(
   sql: string,
   expectedSql: string,
   range?: Range | null,
+  scope?: 'all' | null,
 ) {
   if (typeof expectedSql !== 'string') throw new Error('SQL_REQUIRED');
+  if (scope != null) {
+    if (scope !== 'all' || range != null) throw new Error('INVALID_SCOPE');
+    range = { from: 0, to: normalizeLines(sql).length };
+  }
 
   if (range) {
     const document = normalizeLines(sql);

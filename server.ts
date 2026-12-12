@@ -1,3 +1,4 @@
+import type { DuckDBConnection, DuckDBInstance } from "@duckdb/node-api";
 import express from "express";
 import path from "path";
 import fs from "fs";
@@ -5,13 +6,13 @@ import { createServer as createViteServer } from "vite";
 import { MAX_RESULT_ROWS, rowLimitMessage } from "./src/utils/rowLimit";
 import { appendCopyFormat } from "./src/utils/clickhouseFormat";
 import { parseClickhouseResponse } from "./src/lib/clickhouse";
-import { dedupeColumnsSql } from "./src/utils/resultRows";
+import { rowsFromColumns } from "./src/utils/resultRows";
 
 let duckdbModule: any = null;
 async function loadDuckDbModule() {
   if (duckdbModule) return duckdbModule;
   try {
-    const imported = await import("duckdb");
+    const imported = await import("@duckdb/node-api");
     duckdbModule = imported.default || imported;
   } catch (e) {
     console.warn("DuckDB native module failed to load in server.ts:", e);
@@ -41,23 +42,29 @@ app.get("/api/health", (req, res) => {
   res.json({ status: "ok", mode: duckdbModule ? "native_duckdb_server" : "wasm_duckdb_server" });
 });
 
-let db: any = null;
-let currentDbPath: string | null = null;
 
-// Выполняет оператор и ждёт результата; ошибка DuckDB превращается в исключение
-function runDuckDbStatement(dbObj: any, sql: string, label: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    dbObj.run(sql, (err: any) => {
-      if (err) {
-        reject(new Error(`${label} failed: ${err.message}`));
-      } else {
-        resolve();
-      }
-    });
-  });
+let db: DuckDBConnection | null = null;
+let instance: DuckDBInstance | null = null;
+let connectionGeneration = 0;
+
+function disconnect() {
+  connectionGeneration++;
+  db?.closeSync();
+  db = null;
+  instance?.closeSync();
+  instance = null;
 }
 
-async function applyDuckDbPragmas(dbObj: any, config: any): Promise<void> {
+// Выполняет оператор и ждёт результата; ошибка DuckDB превращается в исключение
+async function runDuckDbStatement(dbObj: DuckDBConnection, sql: string, label: string): Promise<void> {
+  try {
+    (await dbObj.run(sql)).closeSync();
+  } catch (err: any) {
+    throw new Error(`${label} failed: ${err.message}`);
+  }
+}
+
+async function applyDuckDbPragmas(dbObj: DuckDBConnection, config: any): Promise<void> {
   if (!dbObj || !config) return;
   const { memoryLimit, tempDirectory, extensionDirectory, threads, initSql } = config;
   
@@ -89,15 +96,12 @@ app.post("/api/duckdb/connect", async (req, res) => {
     }
 
     const duckdb = await loadDuckDbModule();
-    if (!duckdb || !duckdb.Database) {
+    if (!duckdb || !duckdb.DuckDBInstance) {
       return res.status(500).json({ error: "Native DuckDB is not available on this server environment. Use WASM mode." });
     }
 
-    if (db) {
-      if (typeof db.close === 'function') {
-        db.close();
-      }
-    }
+    disconnect();
+    const generation = connectionGeneration;
 
     const allowUnsigned = config?.allowUnsignedExtensions ?? false;
     const dbOpts: any = {
@@ -106,25 +110,22 @@ app.post("/api/duckdb/connect", async (req, res) => {
     if (config?.memoryLimit) {
       dbOpts.max_memory = String(config.memoryLimit);
     }
-    if (config?.threads) {
+    if (parseInt(config?.threads) > 0) {
       dbOpts.threads = String(config.threads);
     }
 
-    db = new duckdbModule.Database(dbPath, dbOpts);
-    currentDbPath = dbPath;
-
-    if (config) {
-      try {
-        await applyDuckDbPragmas(db, config);
-      } catch (pragmaErr) {
-        // Подключение не считается успешным: закрываем, чтобы состояние сервера совпадало с тем, что увидит клиент
-        if (typeof db.close === 'function') {
-          db.close();
-        }
-        db = null;
-        currentDbPath = null;
-        throw pragmaErr;
-      }
+    const next: DuckDBInstance = await duckdb.DuckDBInstance.create(dbPath, dbOpts);
+    let connection: DuckDBConnection | undefined;
+    try {
+      connection = await next.connect();
+      if (config) await applyDuckDbPragmas(connection, config);
+      if (generation !== connectionGeneration) throw new Error("Connection superseded");
+      instance = next;
+      db = connection;
+    } catch (err) {
+      connection?.closeSync();
+      next.closeSync();
+      throw err;
     }
 
     res.json({ success: true, path: dbPath });
@@ -146,22 +147,11 @@ app.post("/api/duckdb/configure", async (req, res) => {
 });
 
 app.post("/api/duckdb/disconnect", (req, res) => {
-  if (db) {
-    try {
-      // close() есть не во всех версиях DuckDB Node API
-      if (typeof (db as any).close === 'function') {
-        (db as any).close();
-      }
-    } catch (e) {
-      // ignore
-    }
-    db = null;
-    currentDbPath = null;
-  }
+  disconnect();
   res.json({ success: true });
 });
 
-app.post("/api/duckdb/query", (req, res) => {
+app.post("/api/duckdb/query", async (req, res) => {
   if (!db) {
     return res.status(400).json({ error: "No database connected" });
   }
@@ -172,63 +162,17 @@ app.post("/api/duckdb/query", (req, res) => {
   }
 
   try {
-    let stmt = db.prepare(query);
-    // одноимённые столбцы (JOIN, SELECT *) в объектах строк перезаписали бы друг друга: переименовываем до выполнения
+    const result = await db.run(query);
     try {
-      const preCols = stmt.columns();
-      const dedupSql = Array.isArray(preCols) ? dedupeColumnsSql(query, preCols.map((c: any) => c.name)) : null;
-      if (dedupSql) {
-        const dedupStmt = db.prepare(dedupSql);
-        try { stmt.finalize(); } catch { /* ignore */ }
-        stmt = dedupStmt;
+      if (result.rowCount > MAX_RESULT_ROWS) {
+        return res.status(500).json({ error: rowLimitMessage() });
       }
-    } catch {
-      // columns() до выполнения доступен не везде: тогда запрос идёт как раньше
+      const { columns, rows } = rowsFromColumns(result.columnNames(), await result.getRowsJson());
+      const meta = columns.map((name, i) => ({ name, type: result.columnType(i).toString() }));
+      res.json({ success: true, data: rows, meta });
+    } finally {
+      result.closeSync();
     }
-    stmt.all((err, resData) => {
-      try {
-        if (err) {
-          return res.status(500).json({ error: err.message });
-        }
-        
-        let meta = [];
-        const cols = stmt.columns();
-        if (cols && Array.isArray(cols)) {
-          meta = cols.map((c: any) => ({ 
-            name: c.name, 
-            type: c.type?.sql_type || c.type?.id || 'UNKNOWN'
-          }));
-        }
-        
-        let dataToReturn = resData;
-        if (Array.isArray(dataToReturn) && dataToReturn.length > MAX_RESULT_ROWS) {
-          return res.status(500).json({ error: rowLimitMessage() });
-        }
-
-        const responsePayload = {
-          success: true,
-          data: dataToReturn,
-          meta: meta
-        };
-        
-        const jsonStr = JSON.stringify(responsePayload, (key, value) => 
-          typeof value === 'bigint' ? value.toString() : value
-        );
-        
-        res.type('json').send(jsonStr);
-      } catch (callbackErr: any) {
-        if (!res.headersSent) {
-          res.status(500).json({ error: callbackErr.message });
-        }
-      } finally {
-        // Освобождаем подготовленный оператор (иначе они копятся на время жизни соединения)
-        try {
-          stmt.finalize();
-        } catch {
-          // ignore
-        }
-      }
-    });
   } catch (err: any) {
     if (!res.headersSent) {
       return res.status(500).json({ error: err.message });

@@ -23,19 +23,19 @@ describe('MCP result retention', () => {
 
     const oldest = await run(0);
     const entries = [oldest];
-    for (let i = 1; i < 8; i++) entries.push(await run(i));
+    for (let i = 1; i < 16; i++) entries.push(await run(i));
     expect(queries.get(oldest.id).snapshot(true).payload?.duckDbResults).toEqual([{ value: 0 }]);
-    const ninth = await run(8);
+    const seventeenth = await run(16);
     expect(() => queries.get(oldest.id)).toThrow('QUERY_NOT_FOUND');
     expect(oldest.entry.snapshot(true).payload?.duckDbResults).toBeNull();
     expect(oldest.entry.snapshot(true).payload?.resultColumns).toBeNull();
     expect(oldest.entry.snapshot(true).payload?.resultColumnTypes).toEqual({});
     // Eviction must not mutate the existing Lens table's data.
     expect(oldest.rows).toEqual([{ value: 0 }]);
-    expect(queries.get(ninth.id).snapshot(true).payload?.duckDbResults).toEqual([{ value: 8 }]);
+    expect(queries.get(seventeenth.id).snapshot(true).payload?.duckDbResults).toEqual([{ value: 16 }]);
 
     queries.clear();
-    for (const { id, entry, rows } of [...entries, ninth]) {
+    for (const { id, entry, rows } of [...entries, seventeenth]) {
       expect(() => queries.get(id)).toThrow('QUERY_NOT_FOUND');
       expect(entry.snapshot(true).payload?.duckDbResults).toBeNull();
       expect(rows).toHaveLength(1);

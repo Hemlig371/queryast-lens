@@ -62,8 +62,14 @@ pub struct Schema {
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+enum ExecutionScope { All }
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Selection {
+    /// Use "all" for the entire active document. Mutually exclusive with range.
+    scope: Option<ExecutionScope>,
     /// Omit to use the current selection. An empty selection is an error.
     range: Option<Range>,
     /// Exact selected SQL text, before variable or secret substitution.
@@ -186,12 +192,15 @@ impl LensTools {
     }
 
     #[tool(
-        description = "Run a non-empty SQL selection in Lens. Required sql must exactly match the selected editor text before execution. Review the SQL before approving. Lens applies normal substitutions and query settings. Uses the active connection's permissions. Returns a query ID immediately."
+        description = "Run a non-empty SQL selection in Lens, or set scope to all without range to select the entire tab. Required sql must exactly match the selected editor text before execution. Review the SQL before approving. Lens applies normal substitutions and query settings. Uses the active connection's permissions. Returns a query ID immediately."
     )]
     async fn execute_selection(
         &self,
         Parameters(args): Parameters<Selection>,
     ) -> Result<CallToolResult, ErrorData> {
+        if args.scope.is_some() && args.range.is_some() {
+            return Err(ErrorData::invalid_params("scope and range are mutually exclusive", None));
+        }
         self.run(Command::ExecuteSelection(args)).await
     }
 
@@ -237,5 +246,7 @@ mod tests {
         let selection = serde_json::from_value::<Selection>(json!({"sql":"SELECT 1;"})).unwrap();
         assert_eq!(selection.sql, "SELECT 1;");
         assert!(selection.range.is_none());
+        assert!(serde_json::from_value::<Selection>(json!({"scope":"other","sql":"x"})).is_err());
+        assert!(serde_json::from_value::<Selection>(json!({"scope":"all","range":null,"sql":"x"})).is_ok());
     }
 }

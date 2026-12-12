@@ -2,7 +2,7 @@ export interface SchemaTableItem {
   database_name: string;
   schema_name: string;
   table_name: string;
-  table_type: 'Tables' | 'Views' | 'Macros';
+  table_type: 'Tables' | 'Views' | 'Macros' | 'Material Views' | 'Dictionaries' | 'Temporary';
   estimated_rows?: number;
   table_bytes?: number;
 }
@@ -10,12 +10,18 @@ export interface SchemaTableItem {
 export interface SchemaColumnItem {
   column_name: string;
   data_type: string;
+  keys?: string[];
 }
+
+export interface SchemaIndex { kind: 'index' | 'projection'; name: string; type: string }
 
 export interface SchemaCacheEntry {
   dbKey: string;
   timestamp: number;
   tables: SchemaTableItem[];
+  databases?: string[];
+  schemas?: { database_name: string; schema_name: string }[];
+  indexes?: Record<string, SchemaIndex[]>;
   tableColumnsMap: Record<string, SchemaColumnItem[]>;
 }
 

@@ -12,6 +12,10 @@ on:
       - 'tests/analysis/**'
       - 'tests/fixtures/**'
       - 'tests/analysisNativeArrow.mjs'
+      - 'tests/schema*.integration.mjs'
+      - 'tests/analytics.bench.mjs'
+      - 'src/utils/schemaMetadata.ts'
+      - 'src/utils/wasmResult.ts'
       - 'tests/viewSql.integration.mjs'
       - 'package*.json'
       - '.npmrc'
@@ -26,6 +30,10 @@ on:
       - 'tests/analysis/**'
       - 'tests/fixtures/**'
       - 'tests/analysisNativeArrow.mjs'
+      - 'tests/schema*.integration.mjs'
+      - 'tests/analytics.bench.mjs'
+      - 'src/utils/schemaMetadata.ts'
+      - 'src/utils/wasmResult.ts'
       - 'tests/viewSql.integration.mjs'
       - 'package*.json'
       - '.npmrc'
@@ -62,6 +70,10 @@ jobs:
       - run: npm run test:analysis
       - name: Generate replay SQL and expected Arrow from the pinned Virtual Server
         run: npm run test:analysis-sql
+      - name: Generate production schema SQL fixtures
+        run: node --import tsx tests/schemaDuckdb.integration.mjs
+      - name: Generate shared analytics benchmark fixtures
+        run: node tests/analytics.bench.mjs 100000 3 --native-fixtures
       - name: Prepare development icons
         run: node generate-icons.js
       - name: Compile Tauri and test the actual native transport (no release build)
@@ -70,6 +82,9 @@ jobs:
         run: |
           cargo test --manifest-path src-tauri/Cargo.toml --no-default-features mcp:: -- --nocapture
       - name: Decode Rust IPC with Lens JavaScript Arrow and compare replay results
-        run: node tests/analysisNativeArrow.mjs
+        run: |
+          node tests/analysisNativeArrow.mjs
+          node --import tsx tests/schemaDuckdb.integration.mjs --native
+          node tests/analytics.bench.mjs 100000 3 --native-report
 
 

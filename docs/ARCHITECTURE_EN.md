@@ -8,9 +8,11 @@ The same React interface runs in three shells:
 
 | Shell | How it runs | DuckDB | ClickHouse |
 | :--- | :--- | :--- | :--- |
-| **Desktop** (Tauri 1, Rust) | `npm run tauri dev` / `npm run tauri build` | Native DuckDB in Rust (`src-tauri/src/main.rs`) with access to files on disk; DuckDB-WASM is also available | Rust HTTP client (`reqwest`) |
+| **Desktop** (Tauri 1, Rust) | `npm run tauri dev` / `npm run tauri build` | Native DuckDB 2.0.1 in Rust (`src-tauri/src/main.rs`) with access to files on disk; DuckDB-WASM is also available | Rust HTTP client (`reqwest`) |
 | **Android** (Capacitor 6) | `npx cap …` (the `android/` folder is created by CI) | DuckDB-WASM in the WebView | `CapacitorHttp` (bypasses CORS); `COPY FROM` is unavailable. Narrow layout, system Back button (`@capacitor/app`) |
-| **Web, development mode** | `npm run dev` (`server.ts`, Express + Vite) | The `duckdb` package on the server (`/api/duckdb/*`) or DuckDB-WASM | Server proxy (`/api/clickhouse/*`) |
+| **Web, development mode** | `npm run dev` (`server.ts`, Express + Vite) | The `@duckdb/node-api@2.0.1-r.1` package on the server (`/api/duckdb/*`) or DuckDB-WASM | Server proxy (`/api/clickhouse/*`) |
+
+Lens loads the single-threaded `base` bundle and worker locally. If initialization fails or takes longer than 10 seconds, Lens retries with the same bundle version from jsDelivr. The `@duckdb/duckdb-wasm@1.33.1-dev129.0` package contains DuckDB 2.0.1. Use `SELECT version()` to verify the engine version.
 
 Environment detection: `isTauriEnvironment()` / `isCapacitorEnvironment()` (`src/lib/clickhouse.ts`) and the `isWasmMode` flag in `App.tsx`. If neither Tauri nor the Express server is available, the application falls back to DuckDB-WASM. For server calls, `fetchApiJson` tries the same origin, then `127.0.0.1`/`localhost` on ports 48291 and 3000.
 
@@ -83,7 +85,7 @@ The result cap is 500,000 rows per query (Rust, WASM and ClickHouse); above that
 
 ## 5. Database schema
 
-`fetchDuckDbSchema` and its ClickHouse counterpart read the database catalogs (`system.*` for ClickHouse) and build the schema tree for the panel and autocomplete. The result is cached in IndexedDB (`schemaDbCache`); entries older than 7 days are purged.
+`fetchDuckDbSchema` and its ClickHouse counterpart read the database catalogs (`system.*` for ClickHouse) and build the schema tree for the panel and autocomplete. One query refreshes databases, schemas and objects. Expanding a table fetches columns, keys, indexes and projections in one query. Lens falls back to the original catalog queries on failure. The result is cached in IndexedDB (`schemaDbCache`); entries older than 7 days are purged.
 
 ### File tree
 
