@@ -672,7 +672,7 @@ export default function App() {
             body: JSON.stringify({ ...clickhouseConfig, query: sql }),
           });
         } catch (error) {
-          if (!live() || !(error instanceof TypeError || /HTML|Failed to fetch|NetworkError/.test(String(error)))) throw error;
+          if (!live()) throw error;
           const response = await fetch(getClickhouseUrl(clickhouseConfig), {
             method: 'POST', headers: getClickhouseHeaders(clickhouseConfig), body: sql, signal,
           });
@@ -707,9 +707,10 @@ export default function App() {
     if (!live() || pendingTree.current) return;
     schemaRequestsRef.current++;
     const task = readDetails(schemaEngine, dbName, schemaName, tableName, tableType, schemaRunner(live, signal), live)
-      .then(({columns, indexes}) => {
+      .then(({columns, indexes, cacheable}) => {
         const entry = schemaRef.current;
         if (!live() || !entry || entry.dbKey !== schemaDbKey) return;
+        if (cacheable === false) return columns;
         publishSchema({ ...entry, timestamp: Date.now(),
           tableColumnsMap: { ...entry.tableColumnsMap, [tableKey]: columns },
           indexes: { ...entry.indexes, [tableKey]: indexes },
@@ -6276,7 +6277,7 @@ export default function App() {
                                                       <div className="pl-2 border-l ml-2 border-slate-400/20 mt-1">
                                                         {Object.entries(tables).map(([tableName, tableData]: any) => {
                                                   const itemInfo = tableData.info || {};
-                                                  const cols = tableData.columns;
+                                                  const cols = tableData.columns ?? (itemInfo.table_type === 'Macros' ? [{column_name: 'macro()', data_type: 'macro'}] : null);
                                                   const tableKey = buildTableColumnsKey(schemaEngine, dbName, schemaName, tableName);
                                                   const sizeBadge = getTableSizeBadge([itemInfo]);
                                                   const indexes = currentSchema?.indexes?.[tableKey];

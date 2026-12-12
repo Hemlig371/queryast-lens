@@ -64,3 +64,25 @@ it('merges composite and overlapping DuckDB keys regardless of row order', async
   ]);
   expect(run).toHaveBeenCalledTimes(1);
 });
+
+it('shows an uncached macro fallback on error and permits a later retry', async () => {
+  const run = vi.fn().mockRejectedValueOnce(Error('restricted'))
+    .mockResolvedValueOnce([{function_name:'m',parameters:['a','b'],return_type:'INTEGER'}]);
+  expect(await readDetails('duckdb','db','s','m','Macros',run)).toEqual({
+    columns:[{column_name:'macro()',data_type:'macro'}], indexes:[], cacheable:false,
+  });
+  expect(run).toHaveBeenCalledTimes(1);
+  expect(await readDetails('duckdb','db','s','m','Macros',run)).toEqual({
+    columns:[{column_name:'(a, b)',data_type:'INTEGER'}], indexes:[],
+  });
+  expect(run).toHaveBeenCalledTimes(2);
+});
+
+it('does not return a macro fallback or details from a cancelled request', async () => {
+  const failed = vi.fn().mockRejectedValue(Error('cancelled'));
+  await expect(readDetails('duckdb','db','s','m','Macros',failed,()=>false)).rejects.toThrow('cancelled');
+  const resolved = vi.fn().mockResolvedValue([{function_name:'m'}]);
+  await expect(readDetails('duckdb','db','s','m','Macros',resolved,()=>false)).rejects.toThrow('STALE_SCHEMA');
+  expect(failed).toHaveBeenCalledTimes(1);
+  expect(resolved).toHaveBeenCalledTimes(1);
+});

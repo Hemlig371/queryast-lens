@@ -103,13 +103,19 @@ export async function readDetails(engine: SchemaEngine, db: string, schema: stri
   const indexes: SchemaIndex[] = [];
   const columns: SchemaColumnItem[] = [];
   if (type === 'Macros') {
-    const [m] = await run(`SELECT function_name, parameters, return_type, description FROM duckdb_functions()
-      WHERE function_name = ${t} AND schema_name = ${s} AND database_name = ${d}`);
-    check(!m || m.function_name);
-    const params = Array.isArray(m?.parameters) ? m.parameters.join(', ') : m?.parameters || '';
-    columns.push({column_name: m ? `(${params})` : 'macro()', data_type: m?.return_type || 'macro'});
-    if (m?.description) columns.push({column_name: m.description, data_type: 'info'});
-    return {columns, indexes};
+    try {
+      const [m] = await run(`SELECT function_name, parameters, return_type, description FROM duckdb_functions()
+        WHERE function_name = ${t} AND schema_name = ${s} AND database_name = ${d}`);
+      if (!live()) throw new Error('STALE_SCHEMA');
+      check(!m || m.function_name);
+      const params = Array.isArray(m?.parameters) ? m.parameters.join(', ') : m?.parameters || '';
+      columns.push({column_name: m ? `(${params})` : 'macro()', data_type: m?.return_type || 'macro'});
+      if (m?.description) columns.push({column_name: m.description, data_type: 'info'});
+      return {columns, indexes};
+    } catch (error) {
+      if (!live()) throw error;
+      return {columns: [{column_name: 'macro()', data_type: 'macro'}], indexes, cacheable: false};
+    }
   }
   try {
     const keyTypes = new Map<string, Set<string>>();
