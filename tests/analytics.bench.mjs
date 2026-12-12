@@ -98,12 +98,30 @@ async function openNode(req, legacy) {
   } catch (error) {await close();throw error;}
 }
 
-// Values in these seven scenarios are integral sums/counts, text and DATE.
-// Legacy Node uses JS Date/BigInt; Neo exposes lossless JSON strings.
-// Normalize only for comparison, never in the measured section.
-function nodeCanonical(result) {
-  return result.map(row=>row.map(v=>v==null?null:v instanceof Date?v.toISOString().slice(0,10):String(v)));
+// Normalize only the known calendar columns, outside the measured section.
+// DATE and date_trunc('month', DATE) may arrive as a JS Date, a date
+// string or a midnight timestamp, depending on the driver and engine.
+const calendarColumns = {monthly:0,buyers:0,rolling:0,page:1};
+function calendarValue(value) {
+  const text = value instanceof Date ? value.toISOString() : String(value);
+  const match = /^(\d{4}-\d{2}-\d{2})(?:[ T]00:00:00(?:\.0+)?Z?)?$/.exec(text);
+  assert.ok(match, 'Expected calendar date or midnight timestamp: '+text);
+  return match[1];
 }
+function nodeCanonical(name,result) {
+  return result.map(row=>row.map((v,i)=>{
+    if(v===null)return null;
+    if(i===calendarColumns[name])return calendarValue(v);
+    if(typeof v==='number')assert.ok(Number.isSafeInteger(v),'Unsafe or non-integral benchmark number: '+v);
+    assert.ok(typeof v==='number'||typeof v==='bigint'||typeof v==='string','Unexpected benchmark value: '+String(v));
+    return String(v);
+  }));
+}
+// Regression: accept only equivalent calendar values, not non-midnight times.
+assert.equal(calendarValue(new Date('2023-01-01T00:00:00Z')),calendarValue('2023-01-01 00:00:00'));
+assert.equal(calendarValue('2023-01-01'),calendarValue('2023-01-01 00:00:00'));
+assert.throws(()=>calendarValue('2023-01-01 00:00:01'));
+assert.notEqual(calendarValue('2023-01-01'),calendarValue('2023-01-02'));
 const stable = value=>JSON.stringify(value,(_,v)=>typeof v==='bigint'?String(v):v);
 const median = values=>{
   const a=[...values].sort((a,b)=>a-b);
@@ -158,6 +176,7 @@ if (mode==='--native-fixtures') {
 } else {
   const engines=[];
   const checksums={};
+  const references={};
   const results={};
   const req=createRequire(import.meta.url);
   try {
@@ -178,9 +197,18 @@ if (mode==='--native-fixtures') {
           const start=performance.now();
           const result=await engine.query(sql);
           const elapsed=performance.now()-start;
-          const json=stable(mode==='--node'?nodeCanonical(result):result);
+          const normalized=mode==='--node'?nodeCanonical(name,result):result;
+          const json=stable(normalized);
           const checksum=createHash('sha256').update(json).digest('hex');
-          checksums[name]??=checksum;
+          if(checksums[name]===undefined) {
+            checksums[name]=checksum;
+            references[name]=normalized;
+          }
+          if(checksum!==checksums[name]) {
+            const expected=references[name];
+            const index=normalized.findIndex((row,j)=>stable(row)!==stable(expected[j]));
+            console.error(JSON.stringify({query:name,version:engine.version,expectedRows:expected.length,actualRows:normalized.length,firstDifferentRow:index,expected:index>=0?expected[index]:undefined,actual:index>=0?normalized[index]:undefined},(_,v)=>typeof v==='bigint'?String(v):v));
+          }
           assert.equal(checksum,checksums[name],`Different result: ${name} / ${engine.version}`);
           if(i>=warmups)(engine.samples[name]??=[]).push(elapsed);
         }
