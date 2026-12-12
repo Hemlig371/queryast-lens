@@ -50,6 +50,14 @@ jobs:
           done
           node --import tsx tests/schemaClickhouse.integration.mjs
 
+      - name: Comparative analytics benchmarks (WASM and Node drivers)
+        run: |
+          baseline=$(mktemp -d "$RUNNER_TEMP/lens-old-duckdb.XXXXXX")
+          trap 'rm -rf "$baseline"' EXIT
+          npm install --prefix "$baseline" --no-save --package-lock=false @duckdb/duckdb-wasm@1.33.1-dev57.0 apache-arrow@17.0.0 duckdb@1.4.4
+          node tests/analytics.bench.mjs 100000 3 "$baseline"
+          node tests/analytics.bench.mjs 100000 3 "$baseline" --node
+
       - name: Test summary
         if: always()
         env:

@@ -156,4 +156,40 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn analytics_benchmark_fixtures() {
+        let Ok(folder) = std::env::var("LENS_ARROW_FIXTURE_DIR") else { return; };
+        let path = std::path::Path::new(&folder);
+        let fixture = path.join("analytics-bench.json");
+        if !fixture.exists() { return; }
+        let spec: serde_json::Value = serde_json::from_slice(&std::fs::read(fixture).unwrap()).unwrap();
+        let conn = connection();
+        let version: String = conn.query_row("SELECT version()", [], |r| r.get(0)).unwrap();
+        assert_eq!(version, "v2.0.1");
+        for sql in spec["setup"].as_array().unwrap() {
+            conn.execute_batch(sql.as_str().unwrap()).unwrap();
+        }
+        let rows: i64 = conn.query_row("SELECT count(*) FROM sales", [], |r| r.get(0)).unwrap();
+        assert_eq!(rows, spec["rows"].as_i64().unwrap());
+        let warmups = spec["warmups"].as_u64().unwrap();
+        let repeats = spec["repeats"].as_u64().unwrap();
+        let mut samples = serde_json::Map::new();
+        for case in spec["cases"].as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            let sql = case["sql"].as_str().unwrap();
+            let mut timings = Vec::new();
+            for i in 0..(warmups + repeats) {
+                let start = std::time::Instant::now();
+                let bytes = query_arrow_ipc(&conn, sql).unwrap();
+                let elapsed = start.elapsed().as_secs_f64() * 1000.0;
+                if i >= warmups { timings.push(elapsed); }
+                // Outside measured interval; JS validates each IPC result.
+                std::fs::write(path.join(format!("bench-{name}-{i}.native.arrow")), bytes).unwrap();
+            }
+            samples.insert(name.to_string(), serde_json::json!(timings));
+        }
+        std::fs::write(path.join("analytics-bench-native.json"),
+            serde_json::to_vec(&serde_json::json!({"version":version,"samples":samples})).unwrap()).unwrap();
+    }
 }
