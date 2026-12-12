@@ -85,7 +85,7 @@ The result cap is 500,000 rows per query (Rust, WASM and ClickHouse); above that
 
 ## 5. Database schema
 
-`fetchDuckDbSchema` and its ClickHouse counterpart read the database catalogs (`system.*` for ClickHouse) and build the schema tree for the panel and autocomplete. The result is cached in IndexedDB (`schemaDbCache`); entries older than 7 days are purged.
+`fetchDuckDbSchema` and its ClickHouse counterpart read the database catalogs (`system.*` for ClickHouse) and build the schema tree for the panel and autocomplete. One query refreshes databases, schemas and objects. Expanding a table fetches columns, keys, indexes and projections in one query. Lens falls back to the original catalog queries on failure. The result is cached in IndexedDB (`schemaDbCache`); entries older than 7 days are purged.
 
 ### File tree
 
